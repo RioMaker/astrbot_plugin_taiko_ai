@@ -1,0 +1,263 @@
+"""Stream RGB frames to H.264 and add sample-aligned, non-melodic hit feedback."""
+
+from __future__ import annotations
+
+import math
+import shutil
+import subprocess
+import time
+import wave
+from functools import lru_cache
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event, Timer
+
+import imageio_ffmpeg
+import numpy as np
+
+from .chart import Problem
+from .library import AUDIO, MAX_AUDIO
+from .performance import Take
+from .stage import H, Stage, W
+
+RATE = 44100
+LIMIT = 48 * 1024**2
+
+
+def ffmpeg():
+    try:
+        return imageio_ffmpeg.get_ffmpeg_exe()
+    except RuntimeError as exc:
+        raise Problem(
+            "找不到 FFmpeg，请安装 imageio-ffmpeg 或配置 IMAGEIO_FFMPEG_EXE。"
+        ) from exc
+
+
+@lru_cache(maxsize=4)
+def sound(blue, large):
+    # A membrane transient or a wooden rim click. Only triggered by actual inputs.
+    x = np.arange(int(RATE * (0.082 if blue else 0.19))) / RATE
+    noise = np.random.default_rng(7).normal(size=len(x))
+    if blue:
+        y = (np.sin(8700 * x) + 0.55 * np.sin(12540 * x) + 0.48 * noise) * np.exp(
+            -75 * x
+        )
+    else:
+        y = np.sin(
+            (860 if not large else 650) * x + 3 * (1 - np.exp(-100 * x))
+        ) * np.exp(-24 * x)
+        y += 0.42 * np.sin(1480 * x) * np.exp(-36 * x) + 0.35 * noise * np.exp(-240 * x)
+    return (0.51 if large else 0.39) * y * np.minimum(1, x * 2800)
+
+
+def decode_audio(source: Path, dest: Path, duration):
+    fmt = AUDIO.get(source.suffix.lower())
+    if not fmt or not source.is_file() or not 0 < source.stat().st_size <= MAX_AUDIO:
+        raise Problem("请选择有效配乐，文件最大 64 MiB。")
+    # Force an audio demuxer and an isolated input. A renamed playlist must not be followed.
+    local = dest.with_suffix(source.suffix.lower())
+    shutil.copyfile(source, local)
+    args = [
+        ffmpeg(),
+        "-v",
+        "error",
+        "-nostdin",
+        "-protocol_whitelist",
+        "file",
+        "-max_alloc",
+        "67108864",
+        "-threads",
+        "1",
+        "-f",
+        fmt,
+        "-i",
+        str(local),
+        "-map",
+        "0:a:0",
+        "-vn",
+        "-t",
+        str(duration),
+        "-ac",
+        "2",
+        "-ar",
+        str(RATE),
+        "-f",
+        "s16le",
+        "-y",
+        str(dest),
+    ]
+    try:
+        subprocess.run(
+            args,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=75,
+            check=True,
+        )
+    except (subprocess.SubprocessError, OSError) as exc:
+        raise Problem("配乐解码失败，请检查文件是否完整，或转为 OGG / WAV。") from exc
+    if dest.stat().st_size < 4:
+        raise Problem("配乐中没有可用音频。")
+
+
+def mix(take, lead, duration, source, folder):
+    pcm = None
+    start = round((lead + take.chart.offset) * RATE)
+    if source:
+        if start >= (lead + take.chart.duration) * RATE:
+            raise Problem("OFFSET 超过谱面时长，配乐与谱面没有重叠。")
+        raw = folder / "track.pcm"
+        decode_audio(source, raw, duration)
+        pcm = np.memmap(raw, mode="r", dtype="<i2").reshape((-1, 2))
+        if start + len(pcm) <= round(lead * RATE):
+            raise Problem("配乐在第一小节前已经结束，请检查 OFFSET。")
+    strikes = []
+    for h in take.hits:
+        if h.verdict == "不可":
+            continue
+        sample = sound(
+            h.note.kind in (2, 4), h.note.kind in (3, 4, 6, 9) or h.verdict == "击破"
+        )
+        strikes.append((round((lead + h.time) * RATE), sample))
+    total = round(duration * RATE)
+    stop = round((lead + take.chart.duration + 1) * RATE)
+    path = folder / "mix.wav"
+    with wave.open(str(path), "wb") as wav:
+        wav.setparams((2, 2, RATE, 0, "NONE", ""))
+        index = 0
+        for lo in range(0, total, RATE):
+            hi = min(total, lo + RATE)
+            buf = np.zeros((hi - lo, 2), dtype=np.float32)
+            if pcm is not None:
+                a = max(start, lo)
+                b = min(hi, stop, start + len(pcm))
+                if b > a:
+                    fade = np.clip((stop - np.arange(a, b)) / (RATE * 0.45), 0, 1)
+                    buf[a - lo : b - lo] = (
+                        pcm[a - start : b - start] * (0.69 / 32768) * fade[:, None]
+                    )
+            while (
+                index < len(strikes)
+                and strikes[index][0] + len(strikes[index][1]) <= lo
+            ):
+                index += 1
+            for j in range(index, len(strikes)):
+                pos, sample = strikes[j]
+                if pos >= hi:
+                    break
+                a = max(lo, pos)
+                b = min(hi, pos + len(sample))
+                if b > a:
+                    buf[a - lo : b - lo] += sample[a - pos : b - pos, None]
+            wav.writeframesraw((np.clip(buf, -1, 1) * 32767).astype("<i2").tobytes())
+    return path
+
+
+def render(
+    take: Take,
+    output: Path,
+    audio=None,
+    fps=30,
+    progress=None,
+    cancel: Event | None = None,
+):
+    if fps not in (30, 60):
+        raise Problem("帧率仅支持 30 或 60。")
+    chart = take.chart
+    lead = max(1.5 - min(0, chart.notes[0].time), -chart.offset if audio else 0)
+    stage = Stage(take)
+    frames = math.ceil((lead + stage.end + 4) * fps)
+    duration = frames / fps
+    if duration > 730:
+        raise Problem("视频时长超限，请检查 OFFSET 和延迟。")
+    output.parent.mkdir(exist_ok=True, parents=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        folder = Path(tmp)
+        track = mix(take, lead, duration, audio, folder)
+        video = folder / "output.mp4"
+        cap = min(3200, int(365000 / duration) - 140)
+        cmd = [
+            ffmpeg(),
+            "-nostdin",
+            "-v",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgb24",
+            "-s",
+            f"{W}x{H}",
+            "-framerate",
+            str(fps),
+            "-i",
+            "pipe:0",
+            "-i",
+            str(track),
+            "-map",
+            "0:v",
+            "-map",
+            "1:a",
+            "-c:v",
+            "libx264",
+            "-threads",
+            "3",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "19",
+            "-maxrate",
+            f"{cap}k",
+            "-bufsize",
+            f"{cap * 2}k",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-movflags",
+            "+faststart",
+            "-y",
+            str(video),
+        ]
+        try:
+            with subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ) as proc:
+                deadline = time.monotonic() + 900
+                watchdog = Timer(900, proc.kill)
+                watchdog.daemon = True
+                watchdog.start()
+                try:
+                    end_frame = None
+                    for i in range(frames):
+                        if cancel and cancel.is_set():
+                            raise Problem("演奏已取消。")
+                        if time.monotonic() > deadline:
+                            raise Problem("视频渲染超时。")
+                        t = i / fps - lead
+                        if t >= stage.end:
+                            if end_frame is None:
+                                end_frame = stage.result.tobytes()
+                            buf = end_frame
+                        else:
+                            buf = stage.frame(t).tobytes()
+                        proc.stdin.write(buf)
+                        if progress and i % fps == 0:
+                            progress(int(99 * i / frames))
+                    proc.stdin.close()
+                    if proc.wait(timeout=60):
+                        raise Problem("FFmpeg 编码失败，请检查 H.264 和 AAC 支持。")
+                finally:
+                    watchdog.cancel()
+                    if proc.poll() is None:
+                        proc.kill()
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise Problem("视频编码失败，请检查 FFmpeg 和剩余空间。") from exc
+        if not 0 < video.stat().st_size <= LIMIT:
+            raise Problem("视频超过 48 MiB，请选择较短的谱面。")
+        video.replace(output)
+    return duration

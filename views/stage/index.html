@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>太鼓 AI 演奏</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+<main>
+  <header>
+    <div><h1>太鼓 AI 演奏</h1><span id="meta">TaikoLab &nbsp; / &nbsp; 单人演奏</span></div>
+    <button id="demo" type="button">选择示例</button>
+  </header>
+  <div id="notice" role="alert" hidden></div>
+  <section id="output" hidden>
+    <video id="video" controls playsinline hidden></video>
+    <div>
+      <h2>演奏成绩</h2>
+      <p id="report"></p>
+      <div class="row"><button id="preview">播放视频</button><button id="download" class="primary">下载 MP4</button></div>
+      <small id="expiry">视频保留 30 分钟，请及时下载。</small>
+    </div>
+  </section>
+  <div class="columns">
+    <section>
+      <div class="tabs" aria-label="谱面来源">
+        <button aria-pressed="true" id="cloud">云端曲库</button>
+        <button aria-pressed="false" id="import">导入 TJA</button>
+      </div>
+      <div id="catalog">
+        <form id="find" class="row">
+          <select id="source" aria-label="选择曲库"><option value="all">全部</option><option value="official">官方</option><option value="fanmade">自制</option></select>
+          <input id="query" aria-label="搜索词" type="search" placeholder="输入曲名或编号" maxlength="128">
+          <button type="submit">搜索</button>
+        </form>
+        <div class="row note"><span id="total" role="status">正在读取曲库…</span><span>OurTaiko</span></div>
+        <div id="songs"></div>
+        <div class="row pagination"><button id="back" disabled>上一页</button><span id="page"></span><button id="next" disabled>下一页</button></div>
+      </div>
+      <div id="local" hidden>
+        <label class="drop">选择 TJA 或 ZIP 谱包
+          <input id="tja" type="file" accept=".tja,.zip">
+        </label>
+        <p>可直接上传一份 TJA，或在 ZIP 里放一份 TJA 和一份配乐。TJA 最大 4 MiB，配乐最大 64 MiB。</p>
+        <p>支持 UTF-8、Shift-JIS 等编码。谱面中指定的 WAVE 文件不会自动读取，请把音频一起上传。</p>
+      </div>
+    </section>
+    <section class="settings">
+      <div class="banner">
+        <small id="tag">等待选曲</small>
+        <h2 id="title">从曲库选一首歌</h2>
+      </div>
+      <form id="settings">
+        <fieldset id="controls">
+          <div class="line"><label for="course">谱面难度</label><select id="course"></select></div>
+          <div class="line"><label for="level">AI 段位</label><input type="number" id="level" min="0" max="15.5" step=".1" value="8" required></div>
+          <input id="range" type="range" min="0" max="15.5" step=".1" value="8" aria-label="调节 AI 段位">
+          <div class="row scale"><span>0 全不可</span><span>15.5 全良</span></div>
+          <div class="rates">
+            <label>黄条秒速<input type="number" id="roll" value="25" min="0" max="60" step=".1" required></label>
+            <label>气球秒速<input type="number" id="balloon" value="30" min="0" max="60" step=".1" required></label>
+          </div>
+          <div class="row upload"><label for="audio">配乐文件（可选）</label><button type="button" id="clear" hidden>移除配乐</button></div>
+          <input id="audio" type="file" accept=".ogg,.opus,.wav,.mp3,.m4a,.flac,.aac">
+          <details>
+            <summary>轨道、分支与随机种子</summary>
+            <div class="line"><label for="side">演奏轨道</label><select id="side"><option value="auto">自动</option><option>P1</option><option>P2</option></select></div>
+            <div class="line"><label for="route">谱面分支</label><select id="route"><option value="auto">跟随段位</option><option value="N">普通</option><option value="E">玄人</option><option value="M">达人</option></select></div>
+            <div class="line"><label for="seed">随机种子</label><input id="seed" type="number" min="0" max="2147483647" value="411" required></div>
+          </details>
+          <small id="sound">自动匹配本地配乐，未匹配时仅保留鼓声。</small>
+          <button id="play" class="primary" disabled>生成演奏视频</button>
+        </fieldset>
+      </form>
+      <div id="running" hidden>
+        <progress id="progress" max="100" value="0"></progress>
+        <div class="row"><span role="status" id="phase"></span><button id="cancel" disabled>取消</button></div>
+      </div>
+    </section>
+  </div>
+</main>
+</body>
+</html>

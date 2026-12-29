@@ -1,0 +1,346 @@
+"""Guest song search, content-verified TJA files and opt-in local accompaniment."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import re
+import time
+import unicodedata
+from dataclasses import dataclass
+from pathlib import Path
+
+import aiohttp
+
+from .chart import LABELS, MAX_TJA, Problem, text_line
+
+SITE = "https://net.ourtaiko.org/api/v2"
+CDN = "https://distrib.ourtaiko.org/"
+SOURCES = {"official": "O", "fanmade": "F"}
+AUDIO = {
+    ".ogg": "ogg",
+    ".opus": "ogg",
+    ".mp3": "mp3",
+    ".wav": "wav",
+    ".flac": "flac",
+    ".m4a": "mov",
+    ".aac": "aac",
+}
+MAX_AUDIO = 64 * 1024**2
+TTL = 6 * 3600
+
+
+def key(text):
+    return "".join(unicodedata.normalize("NFKC", str(text)).casefold().split())
+
+
+@dataclass(frozen=True)
+class Song:
+    source: str
+    uid: str
+    code: str
+    title: str
+    subtitle: str
+    courses: dict
+    names: tuple[str, ...]
+    sha: str
+    size: int
+
+    def public(self):
+        return {
+            "code": self.code,
+            "title": self.title,
+            "subtitle": self.subtitle,
+            "courses": self.courses,
+        }
+
+    def summary(self):
+        return f"{self.code}  {self.title}  " + " ".join(
+            f"{LABELS[c]}{level}" for c, level in self.courses.items()
+        )
+
+
+def decode_catalog(data: bytes):
+    entries = []
+    seen = set()
+    doc = json.loads(data)
+    for section in doc["sources"]:
+        source = section["id"]
+        if source not in SOURCES:
+            continue
+        for row in section["catalog"]["charts"]:
+            if (
+                row.get("hasFiles") is False
+                or row.get("status", "published") != "published"
+            ):
+                continue
+            uid = row["id"]
+            code = SOURCES[source] + str(row["numberId"])
+            title = text_line(row["title"])
+            if (
+                not re.fullmatch(r"[a-f0-9]{32}", uid)
+                or not re.fullmatch("[OF][0-9]{1,12}", code)
+                or code in seen
+                or not title
+            ):
+                continue
+            courses = {
+                d["course"]: int(d["level"])
+                for d in row["difficulties"]
+                if d["course"] in LABELS
+            }
+            if not courses:
+                continue
+            names = tuple(
+                dict.fromkeys(
+                    key(t)
+                    for t in [title, *(row.get("titleTranslations") or {}).values()]
+                    if t
+                )
+            )
+            entries.append(
+                Song(
+                    source,
+                    uid,
+                    code,
+                    title,
+                    text_line(row.get("subtitle") or "").lstrip("-"),
+                    courses,
+                    names,
+                    row.get("audioHash") or "",
+                    int(row.get("audioSize") or 0),
+                )
+            )
+            seen.add(code)
+    if not entries:
+        raise ValueError("empty catalog")
+    return sorted(entries, key=lambda x: (x.source != "official", -int(x.code[1:])))
+
+
+async def read_http(url, limit):
+    timeout = aiohttp.ClientTimeout(total=35, sock_connect=8)
+    async with (
+        aiohttp.ClientSession(
+            timeout=timeout,
+            headers={"User-Agent": "AstrBot-Taiko-AI/1 (guest chart data)"},
+        ) as session,
+        session.get(url, allow_redirects=False) as response,
+    ):
+        if response.status != 200:
+            raise Problem(
+                f"OurTaiko 请求失败（HTTP {response.status}），请稍后重试或导入 TJA。"
+            )
+        data = bytearray()
+        async for part in response.content.iter_chunked(65536):
+            if len(data) + len(part) > limit:
+                raise Problem("下载内容超出大小限制。")
+            data.extend(part)
+        return bytes(data)
+
+
+def save(path, data):
+    path.parent.mkdir(exist_ok=True, parents=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_bytes(data)
+    temp.replace(path)
+
+
+def verify(data, sha, size):
+    return len(data) == size and hashlib.sha256(data).hexdigest() == sha
+
+
+def resource(song, data):
+    obj = json.loads(data)
+    item = obj["resources"]["tja"]
+    sha, size, path = item["sha256"], item["size"], item["path"]
+    if (
+        obj["chartId"] != song.uid
+        or not re.fullmatch("[a-f0-9]{64}", sha)
+        or not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)+" + sha + r"\.tja", path)
+        or type(size) is not int
+        or not 0 < size <= MAX_TJA
+    ):
+        raise Problem("云端谱面清单异常，已停止读取。")
+    return sha, size, path
+
+
+REMOTE_ERRORS = (
+    OSError,
+    TimeoutError,
+    aiohttp.ClientError,
+    ValueError,
+    KeyError,
+    TypeError,
+    AttributeError,
+    OverflowError,
+    RecursionError,
+)
+
+
+class Library:
+    def __init__(self, root: Path, audio_dir=""):
+        self.root = root
+        self.music = Path(audio_dir).expanduser() if audio_dir else root / "audio"
+        self.songs = []
+        self.expires = 0
+        self.stale = False
+        self.lock = asyncio.Lock()
+        self.index = {}
+        self.index_until = 0
+
+    async def catalog(self):
+        async with self.lock:
+            if time.monotonic() < self.expires:
+                if not self.songs:
+                    raise Problem("云端曲库暂时不可用，可直接导入 TJA 或演奏示例。")
+                return self.songs
+            path = self.root / "catalog.json"
+            try:
+                if (
+                    not self.songs
+                    and path.is_file()
+                    and path.stat().st_size <= 32 << 20
+                ):
+                    try:
+                        self.songs = await asyncio.to_thread(
+                            lambda: decode_catalog(path.read_bytes())
+                        )
+                        age = time.time() - path.stat().st_mtime
+                        if 0 <= age < TTL:
+                            self.expires = time.monotonic() + TTL - age
+                            return self.songs
+                    except REMOTE_ERRORS:
+                        pass
+                data = await read_http(SITE + "/game/sources?parts=catalog", 32 << 20)
+                self.songs = await asyncio.to_thread(decode_catalog, data)
+                await asyncio.to_thread(save, path, data)
+                self.expires = time.monotonic() + TTL
+                self.stale = False
+            except REMOTE_ERRORS as exc:
+                self.expires = time.monotonic() + 60
+                self.stale = True
+                if not self.songs:
+                    raise Problem(
+                        "暂时无法获取 OurTaiko 曲库，可导入 TJA 或稍后重试。"
+                    ) from exc
+            return self.songs
+
+    async def search(self, query="", source="all"):
+        if (
+            source not in (*SOURCES, "all")
+            or not isinstance(query, str)
+            or len(query) > 128
+        ):
+            raise Problem("曲库或搜索词无效。")
+        q = key(query).lstrip("#")
+        matches = []
+        for s in await self.catalog():
+            if source != "all" and source != s.source:
+                continue
+            if q == s.code.casefold():
+                return [s]
+            if not q or any(q in name for name in s.names) or q in key(s.subtitle):
+                matches.append(s)
+        if q:
+            matches.sort(
+                key=lambda s: (
+                    0
+                    if q in s.names
+                    else 1
+                    if any(n.startswith(q) for n in s.names)
+                    else 2
+                )
+            )
+        return matches
+
+    async def choose(self, query):
+        if not query.strip():
+            raise Problem("请指定歌名、曲库编号，或附带 TJA。")
+        matches = await self.search(query)
+        exact = [s for s in matches if key(query) in s.names]
+        if exact:
+            matches = exact
+        if not matches:
+            raise Problem("未找到曲目，请用 /太鼓搜 关键词 查找，或直接导入谱面。")
+        if len(matches) > 1:
+            raise Problem(
+                "找到多首曲目，请用 /太鼓演奏 编号 点歌。\n"
+                + "\n".join(s.summary() for s in matches[:8])
+            )
+        return matches[0]
+
+    async def chart(self, song):
+        base = self.root / "charts"
+        path = base / f"{song.uid}.tja"
+        info = base / f"{song.uid}.json"
+        try:
+            if (
+                info.is_file()
+                and path.is_file()
+                and time.time() - info.stat().st_mtime < TTL
+            ):
+                sha, size, _ = resource(song, info.read_bytes())
+                data = path.read_bytes()
+                if verify(data, sha, size):
+                    return data
+            manifest = await read_http(
+                f"{SITE}/sources/{song.source}/charts/{song.uid}/resources", 262144
+            )
+            sha, size, name = resource(song, manifest)
+            data = await read_http(CDN + name, size)
+            if not verify(data, sha, size):
+                raise Problem("谱面校验失败，请稍后重试。")
+            await asyncio.to_thread(save, path, data)
+            save(info, manifest)
+            for old in sorted(
+                base.glob("*.tja"), key=lambda f: f.stat().st_mtime, reverse=True
+            )[128:]:
+                old.unlink(missing_ok=True)
+                old.with_suffix(".json").unlink(missing_ok=True)
+            return data
+        except Problem:
+            raise
+        except REMOTE_ERRORS as exc:
+            raise Problem("未能取得云端谱面，请稍后重试或导入 TJA。") from exc
+
+    def audio(self, song):
+        """Only use an exact audio match in the operator's library. Never read WAVE as a path."""
+        if not (
+            0 < song.size <= MAX_AUDIO
+            and re.fullmatch("[0-9a-f]{64}", song.sha)
+            and self.music.is_absolute()
+            and self.music.is_dir()
+        ):
+            return None
+        if time.monotonic() >= self.index_until:
+            self.index = {}
+            for root, dirs, names in os.walk(self.music, followlinks=False):
+                dirs[:] = [d for d in dirs if not d.startswith(".")]
+                for name in names:
+                    file = Path(root) / name
+                    if (
+                        file.suffix.lower() in AUDIO
+                        and not file.is_symlink()
+                        and file.is_file()
+                    ):
+                        try:
+                            self.index.setdefault(file.stat().st_size, []).append(file)
+                        except OSError:
+                            pass
+            self.index_until = time.monotonic() + 300
+        for p in self.index.get(song.size, []):
+            try:
+                if (
+                    p.is_symlink()
+                    or not p.resolve().is_relative_to(self.music.resolve())
+                    or p.stat().st_size != song.size
+                ):
+                    continue
+                with p.open("rb") as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() == song.sha:
+                        return p
+            except OSError:
+                continue
+        return None

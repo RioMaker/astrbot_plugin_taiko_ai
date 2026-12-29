@@ -1,0 +1,8 @@
+{
+  "level": {"description":"默认 AI 段位","type":"float","default":8.0,"hint":"0 全不可，15.5 全良，每档 0.1。"},
+  "roll": {"description":"黄条秒速","type":"float","default":25.0,"hint":"每秒 0 至 60 击，0 关闭。"},
+  "balloon": {"description":"气球秒速","type":"float","default":30.0,"hint":"每秒 0 至 60 击，击破后自动停手。"},
+  "seed": {"description":"演奏随机种子","type":"int","default":411,"hint":"使用同一种子比较不同段位。"},
+  "audio_dir": {"description":"已授权的本地配乐库","type":"string","default":"","hint":"可填容器内的 ESE 或 OurTaiko 缓存绝对路径。仅按云端音频摘要精确匹配。留空时使用插件数据目录下的 audio。"},
+  "fps": {"description":"视频帧率","type":"string","options":["30","60"],"default":"30","hint":"60 帧更流畅，渲染耗时也更长。"}
+}

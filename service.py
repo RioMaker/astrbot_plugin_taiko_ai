@@ -1,0 +1,200 @@
+"""Single bounded renderer shared by chat and the authenticated dashboard."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+
+from .chart import Problem, parse
+from .inputs import get_attachment, prepare
+from .library import Library
+from .media import render
+from .performance import ASSETS, Profile, perform
+
+RETENTION = 1800
+LOG = logging.getLogger(__name__)
+
+
+@dataclass
+class Job:
+    owner: str
+    path: Path
+    created: float = field(default_factory=time.time)
+    stop: Event = field(default_factory=Event)
+    task: asyncio.Task | None = None
+    progress: int = 0
+    phase: str = "正在读取谱面"
+    error: str = ""
+    report: str = ""
+
+    def update(self, n):
+        self.progress = n
+
+
+class Studio:
+    def __init__(self, root, config):
+        self.root = Path(root).resolve()
+        self.config = config
+        self.library = Library(self.root, config.get("audio_dir", ""))
+        self.folder = self.root / "temporary"
+        self.folder.mkdir(exist_ok=True, parents=True)
+        (self.root / "audio").mkdir(exist_ok=True)
+        self.uploads = {}
+        self.jobs = {}
+        self.active = None
+        self.reaper = None
+        self.prune()
+
+    def prune(self):
+        cutoff = time.time() - RETENTION
+        if self.active:
+            return
+        for p in self.folder.iterdir():
+            if p.is_file() and p.stat().st_mtime < cutoff:
+                p.unlink(missing_ok=True)
+        self.uploads = {k: v for k, v in self.uploads.items() if v[1].is_file()}
+        for key, job in list(self.jobs.items()):
+            if job.created < cutoff or len(self.jobs) > 12:
+                job.path.unlink(missing_ok=True)
+                del self.jobs[key]
+
+    async def _cleanup(self):
+        while True:
+            await asyncio.sleep(120)
+            try:
+                self.prune()
+            except OSError:
+                LOG.warning("无法清理过期演奏文件", exc_info=True)
+
+    def start_cleanup(self):
+        if self.reaper is None:
+            self.reaper = asyncio.create_task(self._cleanup())
+
+    def upload(self, owner, key):
+        if (
+            not isinstance(key, str)
+            or key not in self.uploads
+            or self.uploads[key][0] != owner
+        ):
+            raise Problem("上传文件已过期，请重新选择文件。")
+        return self.uploads[key][1]
+
+    def lookup(self, owner, key):
+        job = self.jobs.get(key)
+        if not job or job.owner != owner:
+            raise Problem("找不到演奏任务，可能已过期。")
+        return job
+
+    def start(self, owner, args, attachments=()):
+        if self.active:
+            raise Problem("当前有演奏正在生成，请稍后再试。")
+        self.start_cleanup()
+        self.prune()
+        profile = Profile.read({**self.config, **args})
+        fps = int(self.config.get("fps", 30))
+        if fps not in (30, 60):
+            raise Problem("请在配置中选择 30 或 60 帧。")
+        side = str(args.get("side", "auto"))
+        if side not in ("auto", "P1", "P2"):
+            raise Problem("轨道可选 auto、P1 或 P2。")
+        route = str(args.get("route", "auto"))
+        if route == "auto":
+            route = profile.route
+        if route not in ("N", "E", "M"):
+            raise Problem("分支可选 auto、N、E 或 M。")
+        title = args.get("song", "")
+        if not isinstance(title, str) or len(title) > 128:
+            raise Problem("请输入有效的曲名或编号。")
+        keys = args.get("files", [])
+        if not isinstance(keys, list) or len(keys) + len(attachments) > 2:
+            raise Problem("只可提交一份谱面和一份配乐。")
+        files = [self.upload(owner, k) for k in keys]
+        if not title.strip() and not files and not attachments:
+            raise Problem("请先选曲或上传 TJA。")
+        token = uuid.uuid4().hex
+        job = Job(owner, self.folder / (token + ".mp4"))
+        self.active = job
+        self.jobs[token] = job
+        job.task = asyncio.create_task(
+            self._run(
+                job,
+                title.strip(),
+                profile,
+                args.get("course", "auto"),
+                route,
+                side,
+                fps,
+                files,
+                attachments,
+            )
+        )
+        return token, job
+
+    async def _run(
+        self, job, title, profile, course, route, side, fps, files, attachments
+    ):
+        try:
+            with TemporaryDirectory(dir=self.folder) as tmp:
+                folder = Path(tmp)
+                for i, component in enumerate(attachments):
+                    files.append(await get_attachment(component, folder, i))
+                data, audio = await asyncio.to_thread(prepare, files, folder)
+                matched = False
+                source = "导入谱面"
+                if data is not None:
+                    if title:
+                        raise Problem("已上传 TJA，请清空歌名或移除谱面后再点歌。")
+                elif title in ("示例", "练习", "demo"):
+                    data = (ASSETS / "demo.tja").read_bytes()
+                    source = "内置练习"
+                else:
+                    song = await self.library.choose(title)
+                    source = "OurTaiko " + song.code
+                    job.phase = f"正在获取 {song.title}"
+                    data = await self.library.chart(song)
+                    if not audio:
+                        job.phase = "正在匹配本地配乐"
+                        audio = await asyncio.to_thread(self.library.audio, song)
+                        matched = bool(audio)
+                if job.stop.is_set():
+                    raise Problem("演奏已取消。")
+                chart = await asyncio.to_thread(parse, data, course, route, side)
+                take = await asyncio.to_thread(perform, chart, profile)
+                mode = "本地匹配配乐" if matched else "上传配乐" if audio else "纯鼓声"
+                job.phase = f"{chart.title} · {mode} · 正在生成视频"
+                await asyncio.to_thread(
+                    render, take, job.path, audio, fps, job.update, job.stop
+                )
+                if job.stop.is_set():
+                    raise Problem("演奏已取消。")
+                job.report = (
+                    f"{take.describe()}\n{source} · {mode} · 种子 {profile.seed}"
+                )
+                if chart.simplified:
+                    job.report += "\n特殊音符或非水平滚动已简化。"
+                job.phase = "演奏完成"
+                job.progress = 100
+        except Problem as exc:
+            job.error = str(exc)
+        except Exception:
+            LOG.exception("演奏生成失败")
+            job.error = "演奏生成失败，请查看插件日志。"
+        finally:
+            self.active = None
+            job.created = time.time()
+            if not job.report:
+                job.path.unlink(missing_ok=True)
+
+    async def close(self):
+        if self.reaper:
+            self.reaper.cancel()
+            await asyncio.gather(self.reaper, return_exceptions=True)
+        if self.active:
+            self.active.stop.set()
+            await asyncio.shield(self.active.task)
