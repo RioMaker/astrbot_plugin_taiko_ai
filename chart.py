@@ -99,6 +99,7 @@ class Chart:
     branch: str = ""
     side: str = ""
     simplified: bool = False
+    replay: str = field(default="", repr=False)
 
     @property
     def label(self):
@@ -261,6 +262,9 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
     )
     time, beats, scroll = 0.0, 4.0, 1.0
     barline, gogo, pending = True, False, None
+    # Give the external player only the selected part and branch. No asset paths,
+    # scripts, lyric directives or unrelated metadata cross this boundary.
+    replay = []
     for idx, (parts, count) in enumerate(measures(lines)):
         if idx >= 20000 or count > 65536:
             raise Problem("谱面小节数量或分辨率过高。")
@@ -273,6 +277,7 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
                 raw = args[0] if args else ""
                 if command == "#BPMCHANGE":
                     bpm = number(raw, "BPM", 0.01, 100000)
+                    replay.append(f"#BPMCHANGE {bpm}")
                 elif command == "#MEASURE":
                     a, _, b = raw.partition("/")
                     beats = (
@@ -280,20 +285,26 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
                         * number(a, "拍号分子", 0.001, 100000)
                         / number(b, "拍号分母", 0.001, 100000)
                     )
+                    replay.append(f"#MEASURE {a.strip()}/{b.strip()}")
                 elif command == "#DELAY":
-                    time += number(raw, "延迟", -60, 120)
+                    delay = number(raw, "延迟", -60, 120)
+                    time += delay
+                    replay.append(f"#DELAY {delay}")
                 elif command == "#SCROLL":
                     try:
                         x = complex(raw.replace("I", "j").replace(",", ".")).real
                     except ValueError:
                         raise Problem("无法读取 #SCROLL。") from None
                     scroll = number(x, "滚速", -10000, 10000)
+                    replay.append(f"#SCROLL {scroll}")
                     if scroll <= 0 or "I" in raw:
                         chart.simplified = True
                 elif command in ("#GOGOSTART", "#GOGOEND"):
                     gogo = command == "#GOGOSTART"
+                    replay.append(command)
                 elif command in ("#BARLINEON", "#BARLINEOFF"):
                     barline = command == "#BARLINEON"
+                    replay.append(command)
                 elif command in ("#HBSCROLL", "#BMSCROLL", "#JPOSSCROLL"):
                     chart.simplified = True
                 elif command == "#NEXTSONG":
@@ -304,10 +315,11 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
                 chart.bars.append((time, speed))
             first = False
             step = 60 * beats / (bpm * (count or 1))
+            if not part.isdigit():
+                chart.simplified = True
+                part = part.translate(str.maketrans("ABCFG", "34000"))
+            replay.append(part)
             for char in part:
-                if char in "ABCFG":
-                    chart.simplified = True
-                    char = {"A": "3", "B": "4"}.get(char, "0")
                 if pending and char != "0":
                     if time > pending.time:
                         chart.notes.append(
@@ -329,6 +341,11 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
                 time += step
                 if not -120 <= time <= MAX_SECONDS or len(chart.notes) > 30000:
                     raise Problem("演奏最多支持 600 秒和 30000 个音符。")
+        # A directive following the last digit must not absorb the bar delimiter.
+        if replay[-1].startswith("#"):
+            replay.append(",")
+        else:
+            replay[-1] += ","
     if pending and time > pending.time:
         chart.notes.append(
             Note(
@@ -342,6 +359,22 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
         )
     if not chart.notes:
         raise Problem("所选谱面没有可演奏的音符。")
+    # Keep game time relative to #START. The mixer alone applies audio OFFSET.
+    targets = ",".join(str(n.target) for n in chart.notes if n.balloon)
+    chart.replay = "\n".join(
+        [
+            "TITLE:AI",
+            f"BPM:{chart.bpm}",
+            "OFFSET:0",
+            f"COURSE:{chart.course}",
+            f"LEVEL:{int(chart.stars)}",
+            f"BALLOON:{targets}",
+            "#START",
+            *replay,
+            "#END",
+            "",
+        ]
+    )
     chart.notes.sort(key=lambda n: n.time)
     chart.bars.sort()
     chart.duration = max(0, time, max(n.end for n in chart.notes))

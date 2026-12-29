@@ -14,6 +14,7 @@ from astrbot.api.web import error_response, file_response, json_response, reques
 
 from .chart import Problem
 from .inputs import LIMITS, command, suffix, validate
+from .ourtaiko import player_path
 from .performance import Profile
 from .service import Studio
 
@@ -148,8 +149,18 @@ class TaikoAI(Star):
     @page_api
     async def defaults(self):
         cfg = self.studio.config
+        warning = ""
+        try:
+            player_path(cfg, self.studio.root)
+        except Problem as exc:
+            warning = str(exc)
         return json_response(
-            {**asdict(Profile.read(cfg)), "fps": int(cfg.get("fps", 30))}
+            {
+                **asdict(Profile.read(cfg)),
+                "fps": int(cfg.get("fps", 30)),
+                "renderer": cfg.get("renderer", "OurTaikoPlay"),
+                "renderer_error": warning,
+            }
         )
 
     @page_api

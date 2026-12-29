@@ -15,6 +15,7 @@ from .chart import Problem, parse
 from .inputs import get_attachment, prepare
 from .library import Library
 from .media import render
+from .ourtaiko import player_path
 from .performance import ASSETS, Profile, perform
 
 RETENTION = 1800
@@ -142,6 +143,9 @@ class Studio:
         try:
             with TemporaryDirectory(dir=self.folder) as tmp:
                 folder = Path(tmp)
+                if job.stop.is_set():
+                    raise Problem("演奏已取消。")
+                player = player_path(self.config, self.root)
                 for i, component in enumerate(attachments):
                     files.append(await get_attachment(component, folder, i))
                 data, audio = await asyncio.to_thread(prepare, files, folder)
@@ -167,15 +171,21 @@ class Studio:
                 chart = await asyncio.to_thread(parse, data, course, route, side)
                 take = await asyncio.to_thread(perform, chart, profile)
                 mode = "本地匹配配乐" if matched else "上传配乐" if audio else "纯鼓声"
-                job.phase = f"{chart.title} · {mode} · 正在生成视频"
+                engine = "OurTaikoPlay" if player else "内置舞台"
+                job.phase = f"{chart.title} · {engine} · {mode} · 正在生成视频"
                 await asyncio.to_thread(
-                    render, take, job.path, audio, fps, job.update, job.stop
+                    render,
+                    take,
+                    job.path,
+                    audio,
+                    fps,
+                    job.update,
+                    job.stop,
+                    player=player,
                 )
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
-                job.report = (
-                    f"{take.describe()}\n{source} · {mode} · 种子 {profile.seed}"
-                )
+                job.report = f"{take.describe()}\n{source} · {engine} · {mode} · 种子 {profile.seed}"
                 if chart.simplified:
                     job.report += "\n特殊音符或非水平滚动已简化。"
                 job.phase = "演奏完成"

@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import time
 import wave
+from contextlib import nullcontext
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +18,7 @@ import numpy as np
 
 from .chart import Problem
 from .library import AUDIO, MAX_AUDIO
+from .ourtaiko import HEIGHT, WIDTH, capture
 from .performance import Take
 from .stage import H, Stage, W
 
@@ -160,13 +162,17 @@ def render(
     fps=30,
     progress=None,
     cancel: Event | None = None,
+    *,
+    player: Path | None = None,
 ):
     if fps not in (30, 60):
         raise Problem("帧率仅支持 30 或 60。")
     chart = take.chart
     lead = max(1.5 - min(0, chart.notes[0].time), -chart.offset if audio else 0)
-    stage = Stage(take)
-    frames = math.ceil((lead + stage.end + 4) * fps)
+    play_frames = math.ceil((lead + chart.duration + 0.65) * fps)
+    frames = play_frames + 4 * fps
+    stage = None if player else Stage(take)
+    size = (WIDTH, HEIGHT) if player else (W, H)
     duration = frames / fps
     if duration > 730:
         raise Problem("视频时长超限，请检查 OFFSET 和延迟。")
@@ -186,7 +192,7 @@ def render(
             "-pix_fmt",
             "rgb24",
             "-s",
-            f"{W}x{H}",
+            f"{size[0]}x{size[1]}",
             "-framerate",
             str(fps),
             "-i",
@@ -197,6 +203,7 @@ def render(
             "0:v",
             "-map",
             "1:a",
+            *(["-vf", "vflip"] if player else []),
             "-c:v",
             "libx264",
             "-threads",
@@ -221,12 +228,20 @@ def render(
             str(video),
         ]
         try:
-            with subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            ) as proc:
+            source = (
+                capture(player, folder, take, lead, fps, play_frames, cancel)
+                if player
+                else nullcontext()
+            )
+            with (
+                source as stream,
+                subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                ) as proc,
+            ):
                 deadline = time.monotonic() + 900
                 watchdog = Timer(900, proc.kill)
                 watchdog.daemon = True
@@ -239,10 +254,16 @@ def render(
                         if time.monotonic() > deadline:
                             raise Problem("视频渲染超时。")
                         t = i / fps - lead
-                        if t >= stage.end:
-                            if end_frame is None:
+                        if i == play_frames:
+                            if stream:
+                                end_frame = stream.frame()
+                                stream.finish(take)
+                            else:
                                 end_frame = stage.result.tobytes()
+                        if end_frame is not None:
                             buf = end_frame
+                        elif stream:
+                            buf = stream.frame()
                         else:
                             buf = stage.frame(t).tobytes()
                         proc.stdin.write(buf)

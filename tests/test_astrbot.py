@@ -33,6 +33,9 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch):
     config = AstrBotConfig(str(tmp_path / "config.json"), schema=schema)
     assert config["level"] == 8 and config["balloon"] == 30
 
+    assert config["renderer"] == "OurTaikoPlay"
+    config["renderer"] = "内置舞台"
+
     class Host:
         register_web_api = Context.register_web_api
 

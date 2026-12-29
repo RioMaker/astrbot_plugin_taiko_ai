@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <UseAppHost>false</UseAppHost>
+    <GameManaged>$(OURTAIKO_MANAGED)</GameManaged>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../renderer/TaikoReplay.cs" />
+    <Reference Include="OurTaiko.Core" HintPath="$(GameManaged)/OurTaiko.Core.dll" Private="false" />
+    <Reference Include="OurTaiko.TjaParser" HintPath="$(GameManaged)/OurTaiko.TjaParser.dll" Private="false" />
+  </ItemGroup>
+</Project>

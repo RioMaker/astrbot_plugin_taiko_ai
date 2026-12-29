@@ -98,7 +98,7 @@ async function upload(file) {
 }
 async function run(e) {
   e.preventDefault();
-  if (running) return;
+  if (running || !ready) return;
   notice();
   const payload = { song: mode === "cloud" ? selected.code : "", files: [] };
   for (const k of ["level","roll","balloon","seed","side","route","course"]) payload[k] = $(k).value;
@@ -187,8 +187,11 @@ try {
   const defaults = await bridge.apiGet("defaults");
   for (const key of ["level","roll","balloon","seed"]) $(key).value = defaults[key];
   $("range").value = defaults.level;
-  $("meta").textContent = "TaikoLab   /   960 × 540   /   " + defaults.fps + " FPS";
-  ready = true;
+  const size = defaults.renderer === "内置舞台" ? "960 × 540" : "1280 × 720";
+  $("meta").textContent = [defaults.renderer, size, defaults.fps + " FPS"].join("   /   ");
+  ready = !defaults.renderer_error;
+  $("rendererError").textContent = defaults.renderer_error || "";
+  $("rendererError").hidden = ready;
   choose(null);
   search(1);
 } catch (e) { error(e); }

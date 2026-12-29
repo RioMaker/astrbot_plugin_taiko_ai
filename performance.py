@@ -178,6 +178,7 @@ class Stats:
     popped: int = 0
     points: int = 0
     soul: float = 0
+    cleared: bool | None = None
 
     @property
     def total(self):
@@ -195,7 +196,8 @@ class Stats:
             return "全良"
         if not self.miss:
             return "全连"
-        return "通关" if self.soul >= 0.8 else "未通关"
+        clear = self.soul >= 0.8 if self.cleared is None else self.cleared
+        return "通关" if clear else "未通关"
 
     def update(self, hit, taps):
         if hit.note.tap:
@@ -225,10 +227,11 @@ class Take:
     states: list[Stats]
     balloons: int
     comment: str
+    game_score: Stats | None = None
 
     @property
     def final(self):
-        return self.states[-1]
+        return self.game_score or self.states[-1]
 
     def describe(self):
         s = self.final
@@ -274,7 +277,13 @@ def perform(chart: Chart, profile: Profile) -> Take:
         step = replace(states[-1])
         step.update(hit, taps)
         states.append(step)
-    s = states[-1]
+    mistakes = (h.note.time for h in hits if h.verdict == "不可")
+    comment = critique(profile, states[-1], balloons, mistakes)
+    return Take(chart, profile, hits, states, balloons, comment)
+
+
+def critique(profile, s, balloons, mistakes):
+    taps = s.total
     if not profile.level:
         comment = "0 级全程停手，普通音符均为不可。"
     elif not taps:
@@ -285,12 +294,16 @@ def perform(chart: Chart, profile: Profile) -> Take:
         comment = f"全程未断连，将 {s.ok} 个可提升为良即可全良。"
     else:
         bins = {}
-        for h in hits:
-            if h.verdict == "不可":
-                key = int(h.note.time // 5) * 5
-                bins[key] = bins.get(key, 0) + 1
-        worst = max(bins, key=bins.get)
-        comment = f"谱面第 {worst}–{worst + 5} 秒失误最多，共 {bins[worst]} 个不可。"
+        for t in mistakes:
+            key = int(t // 5) * 5
+            bins[key] = bins.get(key, 0) + 1
+        if bins:
+            worst = max(bins, key=bins.get)
+            comment = (
+                f"谱面第 {worst}–{worst + 5} 秒失误最多，共 {bins[worst]} 个不可。"
+            )
+        else:
+            comment = f"共 {s.miss} 个不可，最长保持 {s.best} 连击。"
     if s.popped < balloons and profile.level:
         comment += f"还有 {balloons - s.popped} 个气球未击破。"
-    return Take(chart, profile, hits, states, balloons, comment)
+    return comment
