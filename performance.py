@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+from bisect import bisect_left
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -245,15 +246,22 @@ class Take:
 
 def perform(chart: Chart, profile: Profile) -> Take:
     hits = []
+    red_times = []
     taps = balloons = 0
     for note, when in timing(profile, chart.notes):
         taps += 1
+        if note.kind in (1, 3):
+            red_times.append(note.time)
         if when is None:
             hits.append(Hit(note.time, note, "不可"))
         else:
             hits.append(
                 Hit(when, note, "良" if abs(when - note.time) <= 0.025 else "可")
             )
+    # OurTaikoPlay judges a pending same-colour tap before a long note. All
+    # long hits here use the drum centre, so only a red tap can claim one.
+    # Round each course's Bad window up to the next millisecond.
+    guard = 0.126 if chart.course in ("Easy", "Normal") else 0.109
     for n in chart.notes:
         if n.tap:
             continue
@@ -261,9 +269,13 @@ def perform(chart: Chart, profile: Profile) -> Take:
         rate = profile.balloon if n.balloon else profile.roll
         if not profile.level or not rate:
             continue
+        stop = n.end
+        next_red = bisect_left(red_times, n.time)
+        if next_red < len(red_times):
+            stop = min(stop, red_times[next_red] - guard)
         for i in range(math.ceil((n.end - n.time) * rate)):
             at = n.time + 0.011 + i / rate
-            if at >= n.end:
+            if at >= stop:
                 break
             pop = n.balloon and i + 1 == n.target
             hits.append(

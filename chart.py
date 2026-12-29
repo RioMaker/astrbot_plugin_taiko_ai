@@ -320,6 +320,10 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
                 part = part.translate(str.maketrans("ABCFG", "34000"))
             replay.append(part)
             for char in part:
+                # A kusudama may repeat 9 until the final 8. The intermediate
+                # markers extend the same balloon and consume no new target.
+                if pending and pending.kind == 9 and char == "9":
+                    char = "0"
                 if pending and char != "0":
                     if time > pending.time:
                         chart.notes.append(

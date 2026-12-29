@@ -19,7 +19,7 @@ namespace AstrBotTaiko
             var output = Environment.GetEnvironmentVariable("TAIKO_CAPTURE_OUTPUT");
             if (String.IsNullOrEmpty(output)) throw new ArgumentException("Output directory missing");
             var report = BuildPipeline.BuildPlayer(new BuildPlayerOptions {
-                scenes = new[] { "Assets/Scenes/Play/Play.Single.unity" },
+                scenes = new[] { "Assets/Scenes/Play/Play.Single.unity", "Assets/Scenes/Result/Result.Enso.unity" },
                 locationPathName = Path.Combine(output, "OurTaikoCapture" + suffix),
                 target = target,
                 options = BuildOptions.StrictMode

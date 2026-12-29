@@ -102,7 +102,8 @@ def test_score_replaces_prediction():
 
 
 @pytest.mark.asyncio
-async def test_no_fallback_or_path_override(tmp_path):
+async def test_no_fallback_or_path_override(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     st = Studio(tmp_path, {})
     try:
         _, job = st.start(
@@ -145,11 +146,12 @@ def test_stream_interrupted_or_cancelled():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX executable fixture")
-def test_native_pipe_encoding_and_orientation(tmp_path, monkeypatch):
+@pytest.mark.parametrize("animated", [False, True])
+def test_native_pipe_encoding_and_orientation(tmp_path, monkeypatch, animated):
     # Colour fields only, not a simulation of the scene or its art.
     player = tmp_path / "OurTaikoCapture"
     player.write_text(
-        f"#!{sys.executable}\n"
+        f"#!{sys.executable}\nanimated={animated!r}\n"
         + """
 import sys, json, socket, struct
 with open(sys.argv[sys.argv.index('-taikoJob')+1],encoding="utf-8") as f:
@@ -157,10 +159,12 @@ with open(sys.argv[sys.argv.index('-taikoJob')+1],encoding="utf-8") as f:
 part=job['width']*job['height']//2
 frame=bytes((10,30,220))*part+bytes((240,30,15))*part
 s=socket.create_connection(('127.0.0.1',job['port']))
-s.sendall((job['token']+'\\n').encode())
+s.sendall((job['token']+('+' if animated else '\\n')).encode())
 for i in range(job['frames']):
     s.sendall(frame)
-s.sendall(bytes((25,230,25))*(2*part))
+green=bytes((25,230,25))*(2*part)
+for i in range(job['outroFrames'] if animated else 1):
+    s.sendall(frame if animated and i < job['fps'] else green)
 """
         + f"data={json.dumps(SCORE).encode()!r}\n"
         + """
@@ -202,6 +206,7 @@ s.close()
     first = frame(0)
     assert first[10, 10, 0] > 220 and first[-10, 10, 2] > 200
     assert frame(duration - 1)[300, 500, 1] > 205
+    assert bool(frame(duration - 3.5)[300, 500, 1] < 100) == animated
     assert [p for p in tmp_path.iterdir() if p.is_dir()] == []
 
 
@@ -210,6 +215,7 @@ def test_temporary_build_files(tmp_path, skin):
     project = tmp_path / "project"
     for name in [
         SCENE,
+        Path("Assets/Scenes/Result/Result.Enso.unity"),
         RUNTIME / "PlayerLane.cs",
         RUNTIME / "PlayScene.cs",
         Path("Assets/OurTaiko/Editor/Other.cs"),
@@ -283,3 +289,60 @@ def test_game_assembly_replay(tmp_path):
                         )
                 elif level == 15.5:
                     assert s.good == 5
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="macOS discovery")
+def test_mac_capture_discovery(tmp_path, monkeypatch):
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    root = tmp_path / "data"
+    app = tmp_path / "Applications/OurTaikoCapture.app/Contents"
+    executable = app / "MacOS/OurTaikoCapture"
+    executable.parent.mkdir(parents=True)
+    executable.touch(mode=0o700)
+    (app / "Info.plist").write_bytes(
+        plistlib.dumps({"CFBundleExecutable": executable.name})
+    )
+    assert player_path({}, root) == executable
+    assert player_path({"renderer": "内置舞台"}, root) is None
+    (app / "Resources/Data").mkdir(parents=True)
+    (app / "Resources/TaikoCapture.batch").touch()
+    with pytest.raises(Problem, match="本机资源"):
+        player_path({}, root)
+    (app / "Resources/Data/data.unity3d").touch()
+    assert player_path({}, root) == executable
+
+
+@pytest.mark.skipif(
+    not os.getenv("OURTAIKO_PLAYER"), reason="Local Unity player required"
+)
+def test_local_native_capture(tmp_path):
+    player = player_path({"ourtaiko_player": os.environ["OURTAIKO_PLAYER"]}, tmp_path)
+    take = perform(parse((ASSETS / "demo.tja").read_bytes()), Profile(9.5))
+    out = tmp_path / "capture.mp4"
+    length = media.render(take, out, fps=30, player=player)
+    assert take.game_score is not None and take.final.points == 772830
+    assert (take.final.good, take.final.ok, take.final.miss) == (34, 15, 5)
+    frames = subprocess.run(
+        [
+            media.ffmpeg(),
+            "-v",
+            "error",
+            "-xerror",
+            "-i",
+            str(out),
+            "-vf",
+            "fps=1,scale=160:90",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    rgb = np.frombuffer(frames.stdout, dtype=np.uint8).reshape(-1, 90, 160, 3)
+    assert len(rgb) == round(length)
+    assert all(frame.std() > 30 for frame in rgb)
+    assert np.abs(rgb[-2].astype(int) - rgb[3]).mean() > 30
+    assert not np.array_equal(rgb[-1], rgb[-2])

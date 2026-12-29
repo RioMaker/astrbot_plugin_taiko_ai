@@ -1,6 +1,6 @@
 {
   "renderer": {"description":"演奏界面","type":"string","options":["OurTaikoPlay","内置舞台"],"default":"OurTaikoPlay","hint":"默认录制 OurTaikoPlay 原版单人场景，需要先配置专用录制程序。内置舞台仅在手动选择时启用。"},
-  "ourtaiko_player": {"description":"OurTaikoCapture 录制程序","type":"string","default":"","hint":"填写按 renderer/README.md 构建的 OurTaikoCapture 可执行文件或 .app 的绝对路径。留空时从插件数据目录下的 player 文件夹查找。"},
+  "ourtaiko_player": {"description":"OurTaikoCapture 录制程序","type":"string","default":"","hint":"填写按 renderer/README.md 构建的 OurTaikoCapture 可执行文件或 .app 的绝对路径。留空时从插件数据目录下的 player 文件夹查找，macOS 也会查找 ~/Applications/OurTaikoCapture.app。"},
   "level": {"description":"默认 AI 段位","type":"float","default":8.0,"hint":"0 全不可，15.5 全良，每档 0.1。"},
   "roll": {"description":"黄条秒速","type":"float","default":25.0,"hint":"每秒 0 至 60 击，0 关闭。"},
   "balloon": {"description":"气球秒速","type":"float","default":30.0,"hint":"每秒 0 至 60 击，击破后自动停手。"},

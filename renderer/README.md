@@ -1,14 +1,34 @@
-# 用 OurTaikoPlay 录制演奏
+# OurTaikoPlay 原版演奏录制
 
-插件通过独立的 `OurTaikoCapture` 进程录制游戏自己的 `Play.Single` 场景。音符、判定、鼓面反馈、连击、魂条和背景由该场景绘制。片尾用场景自带的文字面板展示本局成绩，停留 4 秒。它没有进入独立的游戏结算场景。
+[录制组件](OurTaikoCapture.cs)在游戏的 `Play.Single` 场景中将 AI 击打交给 `ReplayFeed` 和 `PlayerLane`。音符、判定、鼓面反馈、连击、魂条和舞台都由游戏绘制。演奏结束后进入 `Result.Enso`，跳过漫长的逐行计分，保留 4 秒动态成绩画面。
 
-## 准备录制程序
+## 已安装录制程序
 
-已经有录制程序时可直接进入下一节。普通 OurTaikoPlay 游玩版没有插件所需的录制入口。单张截图和单独的皮肤包也无法运行 Unity 场景。
+1. 在 AstrBot 齿轮配置中选择「OurTaikoPlay」。默认查找插件数据目录 `player/` 下的 OurTaikoCapture。macOS 还会查找当前用户的 `~/Applications/OurTaikoCapture.app`。可以直接填写受信任的录制程序绝对路径。
+2. 重载插件，管理页标题下应显示 OurTaikoPlay 和 1280 × 720。发送 `/太鼓演奏 示例 段位=9.5 黄条=25 气球=30 种子=411`。这份练习谱可离线运行。
+3. 验收时核对第一颗音符、连打、气球和结尾成绩。参考值是 34 良、15 可、5 不可、772,830 分。改为 15.5 段时应有 54 良、0 可、0 不可、1,003,080 分。成绩页的 84 击由 55 次黄条和 29 次气球击打组成。
 
-1. 准备一份你有权使用、可单独构建的完整 OurTaikoPlay Unity 工程。接入基于 [该版工程](https://github.com/OurTaiko/OurTaikoPlay/tree/433179a681286d4b55deee01ee8177a4b70b57bb)，编辑器版本为 Unity 6000.6.8f1。其他版本以工程中的 `ProjectSettings/ProjectVersion.txt` 为准，游戏接口的变化可能需要调整录制脚本。使用与目标系统匹配的桌面构建模块及原工程依赖。
-2. 在 Unity 中确认工程能正常加载、原版单人演奏可以显示，再关闭编辑器。工程需包含 `Assets/Scenes/Play/Play.Single.unity`、`Assets/OurTaiko/Runtime/Play` 和对应的演奏资源。构建工具会检查 `Assets/OurTaiko/Art` 或 `Assets/OurTaiko/DefaultSkin/Graphics` 下的鼓面与音符图集。参见上游的[皮肤说明](https://github.com/OurTaiko/OurTaikoPlay/blob/main/Documentation/SkinPacks.md)和[素材声明](https://github.com/OurTaiko/OurTaikoPlay/blob/main/NOTICE)。
-3. 在插件根目录运行构建工具。下面是 macOS 示例，工程路径需指向本地独立工作副本，输出目录必须尚未创建。
+## macOS 本机构建
+
+此方式需要同一台机器上已安装的 OurTaikoPlay 1.0.4-780 游玩版、[对应的 v1.0.4 源码](https://github.com/OurTaiko/OurTaikoPlay/tree/433179a681286d4b55deee01ee8177a4b70b57bb)、.NET 8 SDK、Python 3.10 以上版本及 macOS 命令行开发工具。构建脚本使用现有的 Unity Player 和 Metal，无需安装 Unity 编辑器。先关闭正在使用的工程，准备好源代码和游玩版。在插件根目录运行以下命令，将参数改成实际路径。
+
+```sh
+python3 renderer/build_macos.py \
+  --project "$HOME/Projects/OurTaikoPlay" \
+  --game "$HOME/Applications/OurTaikoPlay.app" \
+  --output "$HOME/Applications/OurTaikoCapture.app"
+```
+
+如果 dotnet 未加入 PATH，可加 `--dotnet /实际路径/dotnet`。输出目录必须尚不存在。重建时先保留原录制程序，在新的父目录生成同名应用，测试通过后再更新插件路径。
+
+- [构建脚本](build_macos.py)用原工程的 C# 源码与插件脚本编译游戏核心和运行时。只在临时构建目录调整舞台计时和数据路径。每个任务使用独立目录，分数、存档、账号和个人设置与游玩版分开。
+- 录制应用通过本机符号链接读取匹配版本的 Unity 资源和运行库。请保留原游玩版的路径与版本。移动、替换或升级游玩版后应重新核对兼容性。构建完成后运行不需要源码目录或 .NET SDK。
+- 后台录制通过原场景摄像机输出 1280 × 720 帧，不抓取桌面，不需要屏幕录制权限。需要可用的图形设备。插件在本机启动一次性录制进程，使用带随机校验值的本机连接传送画面和成绩。Mac 应用只供插件调用。
+- [源工程](https://github.com/OurTaiko/OurTaikoPlay)使用 Git LFS。此构建方式只读取 C# 源码，演奏资源直接由本机已安装的游玩版提供。插件安装包不带游戏美术、歌曲和播放器。请遵守上游的[许可](https://github.com/OurTaiko/OurTaikoPlay/blob/v1.0.4/LICENSE)与[第三方素材声明](https://github.com/OurTaiko/OurTaikoPlay/blob/v1.0.4/NOTICE)。
+
+## 其他桌面环境与 Unity 编辑器构建
+
+有完整、可独立运行的 Unity 工程时，可在独立工作副本中使用 [Unity 构建工具](build_player.py)。参考版本为 Unity 6000.6.8f1。需要原工程对应的桌面构建模块、子模块、贴图、音效、原生依赖和两个场景。仅有 LFS 指针文件时此方式无法构建。
 
 ```sh
 python3 renderer/build_player.py \
@@ -18,17 +38,9 @@ python3 renderer/build_player.py \
   --target macOS
 ```
 
-Windows 和 Linux 可选择 `--target Windows` 或 `--target Linux`，实际支持取决于原工程是否配齐该平台的依赖。脚本临时加入本目录的 C# 文件，调用 [Unity 命令行构建](https://docs.unity3d.com/6000.0/Documentation/Manual/EditorCommandLineArguments.html)，结束后清理这些脚本和对应的 .meta 文件。编辑器仍可能更新工程缓存和配置。构建日志位于输出目录旁的同名 .build.log 文件。
+脚本通过 [Unity 命令行](https://docs.unity3d.com/6000.0/Documentation/Manual/EditorCommandLineArguments.html)临时添加录制脚本，结束后清理，编辑器仍可能更新工程缓存和配置。构建日志在输出目录旁。Windows 和 Linux 可选 `--target Windows` 或 `--target Linux`，实际支持取决于上游依赖。此路径使用有图形会话的窗口录制，不能使用 `-nographics`。保留全部构建产物，配置对应的可执行文件或 .app 绝对路径。
 
-## 在 AstrBot 配置
+## 数据与验证
 
-1. 将构建产物完整放在运行 AstrBot 的机器上，保留播放器依赖和数据目录。服务器需要可用的图形会话和 1280 × 720 窗口。录制时会出现游戏窗口，不能使用 `-nographics`。无图形环境的容器无法直接录制。
-2. 将插件齿轮中的「演奏界面」设为 OurTaikoPlay，并将「OurTaikoCapture 录制程序」设为绝对路径。macOS 示例为 `/Users/你的用户名/OurTaikoCaptureBuild/OurTaikoCapture.app`。Windows 选择 `OurTaikoCapture.exe`，Linux 选择 `OurTaikoCapture`。也可将产物放到 `data/plugin_data/astrbot_plugin_taiko_ai/player/` 并留空路径。只配置可信的本机程序，保持该目录由管理员管理。
-3. 重载插件并刷新管理页，确认标题下显示 OurTaikoPlay 和 1280 × 720。选择示例，段位填 9.5，黄条 25，气球 30，种子 411。也可以发送 `/太鼓演奏 示例 段位=9.5 黄条=25 气球=30 种子=411`。
-4. 检查第一颗音符、连打、气球和结尾面板。参考游戏核心在示例谱上得到 34 良、15 可、5 不可、772,830 分。不同版本游戏的规则可能影响结果。遇到缺少程序、连接中断或成绩校验失败时，插件停止任务并报告原因。
-
-## 数据和验证范围
-
-- 插件只把选定难度、轨道和分支的谱面、AI 击打和录制参数交给本机程序。谱面从零秒开始，配乐偏移由插件混音时处理一次。歌词、WAVE 路径、原始附件和登录凭据都不传给录制程序。
-- [录制组件](OurTaikoCapture.cs)用原版 `PlayerLane` 和 `ReplayFeed` 驱动单人场景。通过带一次性校验值的本机回环连接把逐帧 RGB 和 [PlaySession 成绩](TaikoReplay.cs)交给插件。FFmpeg 同步编码画面、鼓声和可选配乐。录制过程不提交排行榜成绩。
-- 本地已针对 OurTaikoPlay v1.0.4 的游戏核心验证谱面解析、回放和成绩。独立的传输测试使用测试色块。完整 Unity 构建、游戏窗口实录及目标机器上的图形兼容性仍需在有原工程和编辑器的环境验收。
+- 插件只把选定难度、轨道和分支的谱面、AI 击打和录制参数交给录制程序。歌词、WAVE 路径、用户上传的原始音频和登录凭据均不传入。音乐偏移由插件混音时处理一次。结算使用不保存成绩的游戏入口，既不登录也不提交排行榜。
+- 本次在 macOS 上用本机游玩版和源码实际录制了 30 和 60 帧视频。可设置 `OURTAIKO_PLAYER` 指向录制程序、`OURTAIKO_MANAGED` 指向游玩版的 Managed 目录，在插件测试中复查画面、音频和分数。Windows、Linux 与单独的 Unity 编辑器构建路径尚未实机验证。

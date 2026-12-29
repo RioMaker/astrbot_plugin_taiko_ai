@@ -181,7 +181,7 @@ def render(
         folder = Path(tmp)
         track = mix(take, lead, duration, audio, folder)
         video = folder / "output.mp4"
-        cap = min(3200, int(365000 / duration) - 140)
+        cap = min(14000 if player else 3200, int(365000 / duration) - 140)
         cmd = [
             ffmpeg(),
             "-nostdin",
@@ -211,7 +211,7 @@ def render(
             "-preset",
             "veryfast",
             "-crf",
-            "19",
+            "16" if player else "19",
             "-maxrate",
             f"{cap}k",
             "-bufsize",
@@ -254,7 +254,7 @@ def render(
                         if time.monotonic() > deadline:
                             raise Problem("视频渲染超时。")
                         t = i / fps - lead
-                        if i == play_frames:
+                        if i == play_frames and not (stream and stream.animated):
                             if stream:
                                 end_frame = stream.frame()
                                 stream.finish(take)
@@ -269,6 +269,8 @@ def render(
                         proc.stdin.write(buf)
                         if progress and i % fps == 0:
                             progress(int(99 * i / frames))
+                    if stream and stream.animated:
+                        stream.finish(take)
                     proc.stdin.close()
                     if proc.wait(timeout=60):
                         raise Problem("FFmpeg 编码失败，请检查 H.264 和 AAC 支持。")

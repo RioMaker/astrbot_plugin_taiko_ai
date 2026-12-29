@@ -8,8 +8,8 @@ namespace OurTaiko
     [Serializable]
     public sealed class TaikoReplay
     {
-        public string token, title, course, chart, level;
-        public int port, fps, frames, width, height, notes;
+        public string token, title, course, chart, level, subtitle;
+        public int port, fps, frames, width, height, notes, seed, outroFrames;
         public double lead;
         public double[] milliseconds;
         public int[] buttons;

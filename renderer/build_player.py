@@ -21,7 +21,12 @@ TARGETS = {
 
 def inspect_project(project):
     base = project / "Assets/OurTaiko"
-    for name in (SCENE, RUNTIME / "PlayScene.cs", RUNTIME / "PlayerLane.cs"):
+    for name in (
+        SCENE,
+        Path("Assets/Scenes/Result/Result.Enso.unity"),
+        RUNTIME / "PlayScene.cs",
+        RUNTIME / "PlayerLane.cs",
+    ):
         if not (project / name).is_file():
             raise SystemExit(f"请提供含 {name} 的 OurTaikoPlay Unity 工程。")
     for root in (base / "DefaultSkin/Graphics", base / "Art"):

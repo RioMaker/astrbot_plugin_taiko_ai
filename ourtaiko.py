@@ -32,6 +32,9 @@ def request(take: Take, lead: float, fps: int, frames: int) -> dict:
         milliseconds.append(round(1000 * h.time, 6))
     return {
         "title": take.chart.title,
+        "subtitle": f"{take.chart.course}   ★{take.chart.stars:g}",
+        "seed": take.profile.seed,
+        "outroFrames": 4 * fps,
         "course": take.chart.course,
         "level": f"AI {take.profile.level:g}",
         "chart": take.chart.replay,
@@ -53,9 +56,21 @@ def player_path(config, root: Path) -> Path | None:
     custom = str(config.get("ourtaiko_player", "")).strip()
     suffix = ".app" if sys.platform == "darwin" else ".exe" if os.name == "nt" else ""
     path = Path(custom) if custom else root / "player" / ("OurTaikoCapture" + suffix)
+    if not custom and sys.platform == "darwin" and not path.exists():
+        path = Path.home() / "Applications/OurTaikoCapture.app"
     allowed = ("OurTaikoCapture", "OurTaikoCapture.exe")
     if path.name == "OurTaikoCapture.app" and path.is_absolute():
         contents = path / "Contents"
+        if not contents.is_dir():
+            raise Problem(
+                "请先按 renderer/README.md 构建 OurTaikoCapture.app 并配置路径。"
+            )
+        if (contents / "Resources/TaikoCapture.batch").is_file() and not (
+            contents / "Resources/Data/data.unity3d"
+        ).is_file():
+            raise Problem(
+                "找不到 OurTaikoPlay 的本机资源，请恢复游玩版原路径或重新构建录制程序。"
+            )
         try:
             info = plistlib.loads((contents / "Info.plist").read_bytes())
             name = info["CFBundleExecutable"]
@@ -147,6 +162,7 @@ class Stream:
         self.socket = connection
         self.cancel = cancel
         self.buffer = bytearray(WIDTH * HEIGHT * 3)
+        self.animated = False
 
     def read(self, dest, timeout=30):
         view = memoryview(dest)
@@ -188,8 +204,15 @@ def capture(player, folder, take, lead, fps, frames, cancel):
         payload = request(take, lead, fps, frames)
         payload.update(port=server.getsockname()[1], token=token)
         job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        # Only the new macOS build advertises a render target independent of
+        # the window. Passing -batchmode to an older player would yield 640x480.
+        background = (
+            player.parent.name == "MacOS"
+            and (player.parent.parent / "Resources/TaikoCapture.batch").is_file()
+        )
         command = [
             str(player),
+            *(["-batchmode"] if background else []),
             "-taikoJob",
             str(job),
             "-logFile",
@@ -229,8 +252,12 @@ def capture(player, folder, take, lead, fps, frames, cancel):
             with connection:
                 connection.settimeout(0.25)
                 stream = Stream(connection, cancel)
-                if stream.read(bytearray(65), 5) != (token + "\n").encode():
+                # The 0.2 player sent a single result frame (newline). New
+                # players stream the entire animated result scene (plus).
+                header = stream.read(bytearray(65), 5)
+                if header[:64] != token.encode() or header[-1:] not in (b"\n", b"+"):
                     raise Problem("OurTaikoPlay 录制连接校验失败。")
+                stream.animated = header[-1:] == b"+"
                 yield stream
         except ConnectionError as exc:
             raise Problem("OurTaikoPlay 录制连接中断。") from exc

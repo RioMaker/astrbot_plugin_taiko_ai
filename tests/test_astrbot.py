@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -6,7 +7,15 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_plugin_and_quoted_tja(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "player",
+    [
+        "",
+        *([os.environ["OURTAIKO_PLAYER"]] if os.environ.get("OURTAIKO_PLAYER") else []),
+    ],
+    ids=lambda x: "native" if x else "builtin",
+)
+async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     pytest.importorskip("astrbot")
     from astrbot.api import AstrBotConfig
@@ -34,7 +43,10 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch):
     assert config["level"] == 8 and config["balloon"] == 30
 
     assert config["renderer"] == "OurTaikoPlay"
-    config["renderer"] = "内置舞台"
+    if player:
+        config["ourtaiko_player"] = player
+    else:
+        config["renderer"] = "内置舞台"
 
     class Host:
         register_web_api = Context.register_web_api
@@ -79,6 +91,7 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch):
         await scheduler._process_stages(event)
         assert len(replies) == 2
         assert "全良" in replies[-1] and "纯鼓声" in replies[-1], replies
+        assert ("OurTaikoPlay" if player else "内置舞台") in replies[-1]
         video = event.send.await_args.args[0].chain[0]
         assert isinstance(video, Comp.Video)
         assert Path(video.path).stat().st_size > 0 and file.exists()
