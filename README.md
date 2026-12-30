@@ -218,7 +218,7 @@ WAV 需使用 44.1 kHz、16 位、单声道 PCM，鼓声以外的音效最长 3 
 
 ### 单台阿里云 ECS 连接 Mac 的 ESE 目录
 
-从 0.17.1 起，可在存放曲库的 Mac 上运行 [ese_share.py](ese_share.py)。该功能默认关闭，只有配对成功且 Mac 端在线时才生效。普通点歌、浏览器选择目录和服务器挂载曲库无需安装此工具。
+从 0.17.2 起，Mac 共享程序单独维护，插件安装包只包含[云端接收程序](ese_link.py)。该功能默认关闭，只有配对成功且 Mac 端在线时才生效。普通点歌、浏览器选择目录和服务器挂载曲库无需安装共享程序。
 
 Mac 主动通过阿里云 Workbench 读取指定插件的数据目录。它不监听网络端口，不更改路由器、SSH 或安全组。配对时固定 ECS 实例 ID 和唯一的公网 IPv4。每次接收请求和上传前向阿里云核对目标，IP 变化、实例不符或无法核实时停止传输。此限制针对 Workbench 的目标实例。它不依赖 HTTP 请求头，也不提供公开的 IP 下载地址。
 
@@ -226,14 +226,7 @@ Mac 主动通过阿里云 Workbench 读取指定插件的数据目录。它不�
 
 **适用环境**　Mac 端需要 Python 3.11 以上、`cryptography`、已配置的 `aliyun` 与 `workbench`。云端需要 Linux、Python 3 与 `cryptography`，并能通过 Workbench 访问指定 Docker 容器挂载的 `/AstrBot/data`。配对密钥位于 Mac 私有配置和插件数据目录的 `ese-link/key`。请限制管理员权限，能读取该密钥和插件数据的其他进程也在信任范围内。建议保留「仅 AstrBot 管理员可用」。
 
-**连接**　在 Mac 上准备私有的目标 JSON 文件，包含 `instance`、`region` 和 `container` 三个字段，分别填写实例 ID、地域和容器名。请勿将配置、密钥或曲库放进插件仓库。在插件目录中运行以下命令，路径替换为本机实际位置。
-
-```sh
-python3 ese_share.py pair /path/to/target.json /path/to/ESE
-python3 ese_share.py serve
-```
-
-保持进程运行。Mac 休眠、断网或进程退出时无法取曲，插件沿用其他来源和纯鼓声回退。面板已匹配成功但生成时失去音源会提示重试。要停用可先退出进程，再运行 `python3 ese_share.py unpair` 撤销配对。Mac 私有配置默认在 `~/Library/Application Support/TaikoAI-ESE/link.json`。公网地址变更时要重新核对目标并配对，程序不会自行接受新地址。
+**连接**　在存放曲库的 Mac 上使用已配对的独立启动入口。配乐来源显示「Mac ESE 曲库」即表示成功匹配。Mac 休眠、断网或停止共享时无法取曲，插件沿用其他来源和纯鼓声回退。面板已匹配成功但生成时失去音源会提示重试。公网地址变更时应人工核实后重新配对。请勿将配置、密钥或曲库放进插件仓库。
 
 ## 可选的原版录制与小咚装扮
 
