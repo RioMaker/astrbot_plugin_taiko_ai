@@ -325,7 +325,7 @@ class TaikoAI(Star):
             result = {
                 "appearance": studio.appearance,
                 "groups": [],
-                "hint": "轻量主题使用二维角色，名称、称号和配色会同步到视频。原版装扮保留在录制模式中。",
+                "hint": "名称和称号会同步到视频。空白主题隐藏鼓手，配色在切回默认舞台后生效。原版装扮保留在录制模式中。",
             }
         else:
             wardrobe = await studio.dressing.list(

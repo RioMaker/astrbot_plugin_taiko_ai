@@ -284,14 +284,15 @@ def panel(take, look, layers, *, blank=False):
     return p.finish()
 
 
-def bubble(seq, stats, layers):
+def bubble(seq, stats, layers, *, blank=False):
     p = Art(260, 170)
     idx = ("miss", "near", "success", "perfect").index(seq.message_key)
     tile = layers.get(f"message{idx}")
     if tile:
         p.image.paste(tile.resize(p.image.size))
     else:
-        p.poly([(7, 111), (54, 96), (53, 128)], WHITE, INK, 4)
+        if not blank:
+            p.poly([(7, 111), (54, 96), (53, 128)], WHITE, INK, 4)
         colors = ("#ff9abb", "#ffe49b") if seq.clear else ("#89c6ff", "#d7feff")
         for extra, tone in ((6, INK), (2, WHITE), (0, None)):
             fill = Art(260, 170)
@@ -331,9 +332,11 @@ class ResultBoard:
         self.speed = sequence.speed(full)
         self.take = take
         self.layers = layers
-        self.hero = hero
-        self.reaction = layers.get("actor_cheer" if sequence.clear else "actor_sad")
-        if "player" not in layers and "stamp0" in layers:
+        self.hero = () if blank else hero
+        self.reaction = None
+        if not blank:
+            self.reaction = layers.get("actor_cheer" if sequence.clear else "actor_sad")
+        if not blank and "player" not in layers and "stamp0" in layers:
             stamp = layers.get("rating_good" if sequence.clear else "rating_bad")
             if stamp is not None:
                 self.reaction = stamp.resize((144, 144), Image.Resampling.LANCZOS)
@@ -351,7 +354,8 @@ class ResultBoard:
             stats.rolls + stats.balloon_hits,
             stats.best,
         )
-        self.message = bubble(self.seq, stats, layers)
+        self.message = bubble(self.seq, stats, layers, blank=blank)
+        self.message_xy = (230, 388) if blank else centre(RESULT["Message"])
         self.rank_frames = SCENE["medals"][int(sequence.rank == 7)]
         self.rank = (
             (layers.get(f"rank{sequence.rank}") or medal(sequence.rank))
@@ -402,7 +406,7 @@ class ResultBoard:
         if self.reaction is not None and since >= 0:
             bounce = 13 * math.sin(math.pi * min(1, since / 0.42))
             paste(im, self.reaction, 119, 390 - bounce + 2 * math.sin(7 * since))
-        else:
+        elif self.hero:
             dy = 3 * math.sin(t * 6) if "actor_idle" in self.layers else 0
             paste(im, self.hero[int(t * 8) % len(self.hero)], 119, 394 + dy)
         if now >= seq.fade_end:
@@ -449,7 +453,7 @@ class ResultBoard:
                 "rank",
             ),
             (self.crown, *centre(RESULT["Crown"]), seq.crown_at, "crown"),
-            (self.message, *centre(RESULT["Message"]), seq.message_at, "msg"),
+            (self.message, *self.message_xy, seq.message_at, "msg"),
         ):
             age = t - at / self.speed
             if tile is None or age < 0:
@@ -474,6 +478,12 @@ class ResultBoard:
                         max(0, 7 * math.sin(11 * age + j * 2)),
                         WHITE,
                     )
+        if self.normal is None:
+            # The 1P card occupies the left half of the stage. With no actors or
+            # backdrop, centre it as a unit below the full-width song title.
+            top = 76
+            im.paste(im.crop((0, top, W // 2, H)), (W // 4, top))
+            im.paste(WHITE, (0, top, W // 4, H))
         if now < seq.fade_end:
             im = Image.blend(
                 self.base,

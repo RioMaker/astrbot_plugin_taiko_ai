@@ -262,10 +262,13 @@ class Theme:
                     "clear",
                     "footer",
                     "room",
+                    "player",
                     "result_header",
                     "don_back",
                 )
-                or key.startswith(("sky", "fuji", "cloud", "dancer"))
+                or key.startswith(
+                    ("sky", "fuji", "cloud", "dancer", "stamp", "rating_")
+                )
             ):
                 continue
             if "tja_disc" in self.paths and key in ("atlas", "target"):
@@ -328,7 +331,7 @@ class Theme:
                 raise Problem(
                     f"无法加载轻量主题的 {path.name}，请核对素材或清空主题目录设置。"
                 ) from exc
-        local_skin.load(self.paths, layers)
+        local_skin.load(self.paths, layers, blank=self.blank)
         if "tja_disc" in self.paths:
             tja_art.load(self.paths, layers)
         return layers

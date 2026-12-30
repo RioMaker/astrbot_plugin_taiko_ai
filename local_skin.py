@@ -76,11 +76,12 @@ def picture(path, size, trim=True):
         raise Problem(f"无法加载本地主题的 {path.name}，请核对 PNG 图片。") from exc
 
 
-def load(paths, layers):
+def load(paths, layers, *, blank=False):
     for key, (number, size) in PICTURES.items():
         if path := paths.get(f"icon{number}"):
             layers[key] = picture(path, size)
 
+    roll_tiles = all(f"icon{n}" in paths for n in (20, 21, 22))
     for kind, default, alternate, angry in (
         (1, 1, 2, 3),
         (2, 5, 6, 7),
@@ -89,9 +90,8 @@ def load(paths, layers):
         (5, 9, 10, 10),
         (6, 10, 9, 10),
         (7, 11, 12, 12),
-        (9, 11, 12, 12),
     ):
-        side = 63 if kind in (3, 4, 6, 9) else 43
+        side = 63 if kind in (3, 4, 6) else 43
         size = (side, side)
         for key, number in (
             (kind, default),
@@ -99,22 +99,29 @@ def load(paths, layers):
             (("angry", kind), angry),
         ):
             if path := paths.get(f"icon{number}"):
-                layers[key] = picture(path, size)
-        if kind in (5, 6) and all(f"icon{n}" in paths for n in (20, 21, 22)):
-            # Keep the head open to the right. The cap begins at the end
-            # timestamp, so discard the tail tile's extra half of straight tube.
+                layers[key] = picture(path, size, not (kind in (5, 6) and roll_tiles))
+        if kind in (5, 6) and roll_tiles:
+            # The cap begins at the end timestamp. The left half of 022 is
+            # straight tube. 020 is the closed mouth, 009/010 the open faces.
             head, body, tail = (
                 picture(paths[f"icon{n}"], size, False) for n in (20, 21, 22)
             )
-            layers[kind] = head
-            layers.pop(("alt", kind), None)
-            layers.pop(("angry", kind), None)
+            if kind == 5:
+                if kind in layers:
+                    layers["alt", kind] = layers[kind]
+                layers[kind] = head
+            else:
+                layers.setdefault(kind, head)
+                layers["alt", kind] = head
             layers["roll", kind] = (
                 body,
                 tail.crop((tail.width // 2, 0, tail.width, tail.height)),
             )
 
     for name in ACTORS:
+        # "perfect" is the full-combo text banner, not a character pose.
+        if blank and name != "perfect":
+            continue
         key = "actor_" + name
         path = paths.get(key)
         if path is None:

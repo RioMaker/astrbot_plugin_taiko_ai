@@ -29,7 +29,9 @@ from .festival import (
     troupe,
     ui_tile,
 )
+from .hit_effects import draw_hit, landing
 from .hud import digits, lettering, medal, meter, plate, put, sprite
+from .long_notes import counter, draw_long_note, draw_pop
 from .result import ResultBoard
 from .single import (
     ARC_SECONDS,
@@ -61,11 +63,11 @@ MOJI = (
     "連打",
     "連打(大)",
     "ふうせん",
-    "",
+    "っ!!",
     "くすだま",
 )
 DEFAULT_MOJI = {1: 0, 2: 3, 3: 5, 4: 6, 5: 7, 6: 8, 7: 9, 9: 11}
-NOTE_BASES = {1: "red", 2: "blue", 3: "red", 4: "blue", 7: "balloon", 9: "balloon"}
+NOTE_BASES = {1: "red", 2: "blue", 3: "red", 4: "blue"}
 
 
 def travel(speed):
@@ -383,20 +385,25 @@ def combo_tile(combo):
 
 
 class Playback(Timeline):
-    def __init__(self, take, theme, look=None, *, full_result=False):
+    def __init__(
+        self, take, theme, look=None, *, full_result=False, show_timing_ms=False
+    ):
         super().__init__(take)
         look = normalize(look or {})
         chart = take.chart
         self.layers = theme.load(take.final.soul >= take.clear_at)
         self.blank = theme.blank
+        self.show_timing_ms = show_timing_ms
         self.base = base_frame(self.layers, blank=self.blank)
         self.title, self.title_location = song_title(take.chart, self.layers)
         self.credit = None
         self.panel = left_panel(take, look, self.layers)
         self.look = look
-        self.hero = self.layers.get("player") or [
-            portrait(look["colors"], i, self.layers.get("stamp0")) for i in range(8)
-        ]
+        self.hero = ()
+        if not self.blank:
+            self.hero = self.layers.get("player") or [
+                portrait(look["colors"], i, self.layers.get("stamp0")) for i in range(8)
+            ]
         # Bind each cache to this job. Mounted theme images must never leak
         # across users and should be released with their video.
         self.poses = {}
@@ -412,8 +419,6 @@ class Playback(Timeline):
         self.arc_times = [t for t, _ in self.arcs]
         self.taps = [h for h in take.hits if h.note.tap]
         self.tap_times = [h.time for h in self.taps]
-        self.long_hits = [h for h in take.hits if h.count]
-        self.long_times = [h.time for h in self.long_hits]
         self.ranks = []
         self.tiers = []
         self.actors = [self.layers.get(f"dancer{i}") for i in range(5)]
@@ -516,7 +521,7 @@ class Playback(Timeline):
                     return ("angry" if tier == 3 else "open") if opened else "closed"
         return "rest"
 
-    def lane(self, im, t, beat, fever_age, hit, age):
+    def lane(self, im, t, beat, fever_age, hit, age, soul):
         d = ImageDraw.Draw(im)
         fever = fever_age is not None
         if fever:
@@ -529,6 +534,20 @@ class Playback(Timeline):
                 curve("fire", fever_age) / CURVES["fire"][-1][1],
             )
 
+        # The final inflation stages extend a little above the lane.
+        x, y, _, height = PLAY["Fill"]
+        meter(
+            im,
+            self.layers,
+            round(x),
+            round(y + height),
+            50 * PLAY["CellFade"][2],
+            self.take.clear_at,
+            math.floor(soul * 50 + 1e-7),
+            t,
+            (SOUL_X, SOUL_Y),
+            round(height),
+        )
         if "target" in self.layers:
             paste(im, self.layers["target"], X, Y)
         else:
@@ -541,84 +560,55 @@ class Playback(Timeline):
             x = X + (stamp - t) * travel(speed)
             if EDGE < x < W:
                 d.line((x, 145, x, 239), "#a89892", 2)
-        if hit and age < 0.2 and hit.note.tap and hit.verdict != "不可":
-            if hit.verdict == "良" and "burst" in self.layers:
-                sprite(
-                    im,
-                    self.layers["burst"],
-                    X,
-                    Y,
-                    0.78 + age * 2,
-                    min(1, (0.2 - age) * 8),
-                )
-            else:
-                paste(im, burst(hit.verdict == "可", min(7, int(age * 40))), X, Y)
+        draw_hit(im, self.layers, X, Y, hit, age)
+        draw_pop(im, self.layers, X, Y, self.last_long_hit(t), t)
         expression = self.expression(t, beat)
         prev_x = math.inf
-        for note in reversed(self.upcoming(t)):
-            if self.done.get(id(note), math.inf) <= t or not note.tap and note.end < t:
-                continue
-            v = travel(note.speed)
-            x = round(X + (note.time - t) * v)
-            if not note.tap:
-                x = max(X, x)
-            if x > W + 48 or x < EDGE - 48:
-                continue
+        for note, x, right, strike in self.lane_notes(t, X, EDGE, travel):
             kind = note.kind
-            if not note.tap:
-                right = min(W + 50, round(X + (note.end - t) * v))
-                if note.balloon and "tja" not in self.layers:
-                    right = x + 22
-                strip = self.layers.get(("roll", kind))
-                if "tja" in self.layers:
-                    tja_art.roll(d, x, Y, right, note)
-                elif strip:
-                    body, tail = strip
-                    if right > x:
-                        length = right - x
-                        paste(im, body.resize((length, body.height)), x + length / 2, Y)
-                    paste(im, tail, right + tail.width / 2, Y)
-                elif note.balloon and "balloon_tail" in self.layers:
-                    if t < note.time:
-                        paste(im, self.layers["balloon_tail"], x + 87, Y)
-                    x -= 9
-                else:
-                    r = 30 if kind in BIG else 19
-                    d.rounded_rectangle(
-                        (x - r, Y - r, right + r, Y + r),
-                        r,
-                        "#ff8e52" if note.balloon else "#ffcc32",
-                        INK,
-                        3,
-                    )
-                    d.line((x, Y - r + 5, right, Y - r + 5), IVORY, 2)
-                if not note.balloon:
-                    d.line((x, 254, right, 254), INK, 4)
-            if note.tap or "tja" not in self.layers:
-                opened = expression in ("open", "angry") or (
-                    kind in BIG and expression == "rest"
-                )
-                alt = opened != (kind in BIG)
-                icon = (
-                    self.layers.get(("angry", kind)) if expression == "angry" else None
-                )
-                if alt:
-                    icon = icon or self.layers.get(("alt", kind))
-                icon = (
-                    icon
-                    or self.layers.get(kind)
-                    or token(kind, opened, expression == "angry")
-                )
+            icon = self.note_icon(kind, expression, strike)
+            if note.tap:
                 paste(im, icon, x, Y)
+            else:
+                draw_long_note(im, self.layers, note, x, Y, right, icon, strike, t)
+                if not note.balloon:
+                    if right >= EDGE and x < W:
+                        line = (max(x, EDGE), 254, min(W, right), 254)
+                        d.line(line, INK, 5)
+                        d.line(line, WHITE, 2)
+                    if right - x >= (54 if kind == 6 else 36) and right + 24 <= prev_x:
+                        self.caption(im, 10, right)
+                elif strike:
+                    # The countdown replaces the balloon's caption on the first hit.
+                    continue
             word = self.words[id(note)]
             if x + 20 <= prev_x:
-                if "moji" in self.layers:
-                    paste(im, self.layers["moji"][word], x, 254)
-                elif ("word", word) in self.layers:
-                    paste(im, self.layers["word", word], x, 254)
-                else:
-                    put(im, x, 254, MOJI[word], 15, WHITE, 2)
+                self.caption(im, word, x)
             prev_x = x
+
+    def caption(self, im, word, x):
+        if "moji" in self.layers:
+            paste(im, self.layers["moji"][word], x, 254)
+        elif ("word", word) in self.layers:
+            paste(im, self.layers["word", word], x, 254)
+        else:
+            put(im, x, 254, MOJI[word], 15, WHITE, 2)
+
+    def note_icon(self, kind, expression, strike):
+        if kind >= 5 and "tja" in self.layers:
+            return None
+        if kind in (7, 9) and strike:
+            return self.layers.get(("alt", kind)) or self.layers.get(kind)
+        opened = expression in ("open", "angry") or (
+            kind in BIG and expression == "rest"
+        )
+        icon = self.layers.get(("angry", kind)) if expression == "angry" else None
+        if opened != (kind in BIG):
+            icon = icon or self.layers.get(("alt", kind))
+        icon = icon or self.layers.get(kind)
+        if icon is None and kind not in (7, 9):
+            icon = token(kind, opened, expression == "angry")
+        return icon
 
     def dancers(self, im, t, beat, step, soul, fever):
         clear = soul >= self.take.clear_at
@@ -658,6 +648,24 @@ class Playback(Timeline):
                 star(d, x, y, 3 + 2 * math.sin(6 * t + j), IVORY if j % 2 else GOLD)
         if "footer" in self.layers:
             paste(im, self.layers["footer"], W / 2, 405)
+
+    def draw_player(self, im, t, beat, step, k, fever, hit, age):
+        last_miss = bisect_right(self.misses, t)
+        missed = last_miss > 0 and t - self.misses[last_miss - 1] < 0.32
+        if "actor_idle" in self.layers:
+            actor = local_skin.performer(
+                self.layers,
+                hit,
+                age,
+                beat,
+                fever,
+                missed,
+                t >= ending_at(self.take, self.end) and self.sequence.clear,
+            )
+            hop = 8 * abs(math.sin(math.pi * beat))
+            paste(im, actor, 108, 71 - hop)
+        else:
+            paste(im, self.drummer(t, beat, step, k, fever, missed), 108, 68)
 
     def drummer(self, t, beat, step, k, fever, missed):
         if "player" in self.layers:
@@ -703,25 +711,13 @@ class Playback(Timeline):
         fever = g and self.take.chart.fever[g - 1][1]
         if not self.blank:
             self.dancers(im, t, beat, step, stats.soul, fever)
-        self.lane(im, t, beat, t - self.fever[g - 1] if fever else None, hit, age)
+        self.lane(
+            im, t, beat, t - self.fever[g - 1] if fever else None, hit, age, stats.soul
+        )
         im.paste(self.panel, (0, TOP))
         k = bisect_right(self.presses, t)
-        last_miss = bisect_right(self.misses, t)
-        missed = last_miss > 0 and t - self.misses[last_miss - 1] < 0.32
-        if "actor_idle" in self.layers:
-            actor = local_skin.performer(
-                self.layers,
-                hit,
-                age,
-                beat,
-                fever,
-                missed,
-                t >= ending_at(self.take, self.end) and self.sequence.clear,
-            )
-            hop = 8 * abs(math.sin(math.pi * beat))
-            paste(im, actor, 108, 71 - hop)
-        else:
-            paste(im, self.drummer(t, beat, step, k, fever, missed), 108, 68)
+        if not self.blank:
+            self.draw_player(im, t, beat, step, k, fever, hit, age)
         self.score(im, t, i, stats, age)
         rate = rate_tenths(stats)
         if rate not in self.rates:
@@ -736,19 +732,6 @@ class Playback(Timeline):
         ):
             text = lettering(value, 11, WHITE, 1)
             im.paste(text, (284 - text.width, 15 + 16 * j - text.height // 2), text)
-        x, y, _, height = PLAY["Fill"]
-        meter(
-            im,
-            self.layers,
-            round(x),
-            round(y + height),
-            50 * PLAY["CellFade"][2],
-            self.take.clear_at,
-            math.floor(stats.soul * 50 + 1e-7),
-            t,
-            (SOUL_X, SOUL_Y),
-            round(height),
-        )
         self.combo(im, t, k, stats.combo)
         self.flights(im, t)
         # Keep the title and notifications above the flying notes.
@@ -943,53 +926,17 @@ class Playback(Timeline):
                 sprite(im, self.flying[kind], SOUL_X, SOUL_Y, alpha=alpha)
 
     def feedback(self, im, t):
-        i = bisect_right(self.long_times, t)
-        if i:
-            hit = self.long_hits[i - 1]
-            age = t - hit.time
-            if hit.note.balloon:
-                popped = hit.verdict == "击破"
-                opacity = curve("pop", age) if popped else float(t < hit.note.end)
-                if opacity:
-                    step = (
-                        7
-                        if popped
-                        else (0, 2, 3, 4, 5, 6)[
-                            min(5, hit.count * 6 // max(1, hit.note.target))
-                        ]
-                    )
-                    body = (
-                        self.layers["inflation"][step]
-                        if "inflation" in self.layers
-                        else balloon(step)
-                    )
-                    sprite(im, body, 418, 187, alpha=opacity)
-                    counter(
-                        im,
-                        351,
-                        88,
-                        hit.verdict,
-                        max(0, hit.note.target - hit.count),
-                        age,
-                        opacity,
-                    )
-            else:
-                # The drumroll counter has its own hold and fade. Dismiss it
-                # when another long note or the next regular strike takes over.
-                if bisect_right(self.tap_times, hit.time) == bisect_right(
-                    self.tap_times, t
-                ):
-                    counter(
-                        im, 351, 88, hit.verdict, hit.count, age, curve("roll", age)
-                    )
+        hit = self.last_long_hit(t)
         i = bisect_right(self.tap_times, t)
+        if hit and (hit.note.balloon or bisect_right(self.tap_times, hit.time) == i):
+            counter(im, hit, t)
         if not i:
             return
         hit = self.taps[i - 1]
         age = t - hit.time
         if age >= 0.45:
             return
-        if hit.verdict != "不可":
+        if self.show_timing_ms and hit.verdict != "不可":
             offset = hit.time - hit.note.time
             color = "#ff4b41" if offset > 0 else "#379bff" if offset < 0 else WHITE
             ms = (
@@ -1017,89 +964,7 @@ class Playback(Timeline):
         )
 
 
-def counter(im, x, y, word, number, age, alpha):
-    if alpha <= 0:
-        return
-    sprite(im, ui_tile("roll", (96, 58)), x, y, alpha=alpha)
-    sprite(im, lettering(word, 15, WHITE, 2), x, y - 14, alpha=alpha)
-    sprite(
-        im,
-        lettering(number, 22, RED, 2),
-        x,
-        y + 10,
-        alpha=alpha,
-        stretch=1 + curve("stretch", age) / 70,
-    )
-
-
-@lru_cache(maxsize=8)
-def balloon(step):
-    p = Art(166, 132)
-    if step == 7:
-        for i in range(12):
-            a = math.tau * i / 12
-            p.line(
-                [
-                    (82 + radius * math.cos(a), 66 + radius * math.sin(a))
-                    for radius in (36, 59)
-                ],
-                GOLD if i % 2 else RED,
-                6,
-            )
-    else:
-        r = 21 + step * 5
-        p.line([(10, 74), (28, 82), (82 - r + 5, 67)], INK, 5)
-        p.oval(84, 64, r, r + 4, "#ff713b", INK, 3)
-        p.oval(84 - r * 0.4, 64 - r * 0.52, r * 0.18, r * 0.12, IVORY)
-        p.oval(84, 66, 0.88 * r, 0.9 * r, None, "#ffb348", 2)
-    return p.finish()
-
-
-@lru_cache(maxsize=32)
-def landing(radius, step):
-    p = Art(2 * radius + 18, 2 * radius + 18)
-    for j in range(12):
-        a = math.tau * (j + step * 0.035) / 12
-        r = radius * 0.8
-        p.oval(
-            radius + 9 + r * math.cos(a),
-            radius + 9 + r * math.sin(a),
-            radius * 0.185,
-            radius * 0.185,
-            (GOLD, "#ff9632", "#f83938")[min(2, step // 2)],
-        )
-    return p.finish()
-
-
-@lru_cache(maxsize=16)
-def burst(ok, step):
-    """Cache the short judge flash, including a bright centre and fading rim."""
-    p = Art(132, 132)
-    scale = 0.86 + 0.14 * math.sin(step * math.pi / 7)
-    alpha = 255 - max(0, step - 3) * 48
-    for j in range(32):
-        a = math.tau * (j + step * 0.032) / 32
-
-        def point(r, a=a):
-            return 66 + math.cos(a) * r * scale, 66 + math.sin(a) * r * scale
-
-        for r1, r2, width, tone in (
-            (25, 57, 4, (255, 111, 15)),
-            (25, 48, 3, (255, 198, 30)),
-            (26, 35, 2, (255, 250, 145)),
-        ):
-            p.line(
-                [point(r1), point(r2)],
-                (240, 248, 255, alpha) if ok else (*tone, alpha),
-                width,
-            )
-        p.oval(
-            *point(59), 3.7, 3.7, (162, 220, 255, alpha) if ok else (255, 56, 29, alpha)
-        )
-    return p.finish()
-
-
-def preview(look, theme, level=8):
+def preview(look, theme, level=8, *, show_timing_ms=False):
     """Render a demo instant, even on hosts with no encoder or display."""
     from .chart import parse
     from .performance import ASSETS, Profile, perform
@@ -1109,7 +974,7 @@ def preview(look, theme, level=8):
         Profile.read({"level": level}),
         arcade=True,
     )
-    image = Playback(demo, theme, look).frame(2.07)
+    image = Playback(demo, theme, look, show_timing_ms=show_timing_ms).frame(2.07)
     buf = BytesIO()
     image.save(buf, "PNG", compress_level=2)
     return buf.getvalue()

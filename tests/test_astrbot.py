@@ -52,6 +52,7 @@ async def test_plugin_and_quoted_tja(
     assert config["level"] == 8 and config["balloon"] == 30
 
     assert config["admin_only"] is True
+    assert config["show_timing_ms"] is False
     assert config["renderer"] == "OurTaikoPlay 轻量"
     assert config["background"] == "默认" and not config["ourtaiko_audio_dir"]
     if player:

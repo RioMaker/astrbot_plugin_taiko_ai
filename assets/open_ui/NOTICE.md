@@ -36,6 +36,8 @@
 
 2026-12-30，[轻量演奏适配代码](../../tja_art.py)对照 Rio 的[太鼓谱面生成器 0.22.4](https://github.com/RioMaker/astrbot_plugin_tja_generator)（本机提交 `22378af9`）的 `video.py`，将红蓝音符、判定圈、长条和难度牌用于单人演奏与结算。生成器的 `assets/ourtaiko-play/disc.png` 来自 [OurTaikoPlay 联机美术](https://github.com/OurTaiko/OurTaikoPlay/tree/676f0f76451932cdd5503e340f6b1f7e9138ab13/Assets/OurTaiko/Art/multi)，按 GPL-3.0 提供。资源圆体遵循 SIL OFL 1.1。图标与鼓声从本机读取，参见生成器随附的 `assets/ourtaiko-play/README.md`、`assets/resource-han-rounded/LICENSE.txt` 和 `assets/hit-sounds/README.md`。上述外部文件不随本插件打包。
 
+从 0.18.0 起，[黄条](../../roll_art.py)、[气球和彩球](../../balloon_art.py)、[计数器](../../long_notes.py)及[击中特效](../../hit_effects.py)由插件按击打时间绘制，兼容挂载的本地主题图层。默认安装包不包含本地主题或街机画面。
+
 ## 重新生成
 
 开发者在 macOS 插件根目录执行以下命令即可重新生成本目录中的 PNG。这些 PNG 可直接随插件加载，无需执行脚本或访问网络。

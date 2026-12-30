@@ -250,6 +250,9 @@ namespace OurTaiko
             var player = ReadPlayer(job, appearance);
             var look = ReadLook(appearance);
             SetupHud(player);
+            // Hide just this replay's offset label without changing saved play settings.
+            if ((bool?)input["showTimingMs"] != true && scene.firstLane.timingFeedback != null)
+                scene.firstLane.timingFeedback.gameObject.SetActive(false);
             scene.pausePanel.SetActive(false);
             scene.resultPanel.SetActive(false);
             scene.pauseButton.gameObject.SetActive(false);

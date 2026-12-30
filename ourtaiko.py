@@ -240,6 +240,7 @@ def capture(
     appearance=None,
     *,
     native_sound=True,
+    show_timing_ms=False,
 ):
     """One local, authenticated stream per render. Never stage a movie's worth of RGB on disk."""
     if cancel and cancel.is_set():
@@ -255,7 +256,10 @@ def capture(
         if appearance:
             payload["appearance"] = appearance
         payload.update(
-            port=server.getsockname()[1], token=token, nativeSound=native_sound
+            port=server.getsockname()[1],
+            token=token,
+            nativeSound=native_sound,
+            showTimingMs=show_timing_ms,
         )
         job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         command = launch_command(player, job)

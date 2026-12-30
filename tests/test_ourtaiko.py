@@ -155,16 +155,17 @@ def test_stream_interrupted_or_cancelled():
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX executable fixture")
-@pytest.mark.parametrize("animated", [False, True])
-def test_native_pipe_encoding_and_orientation(tmp_path, monkeypatch, animated):
+@pytest.mark.parametrize("animated,show_ms", [(False, True), (True, False)])
+def test_native_pipe_encoding_and_orientation(tmp_path, monkeypatch, animated, show_ms):
     # Colour fields only, not a simulation of the scene or its art.
     player = tmp_path / "OurTaikoCapture"
     player.write_text(
-        f"#!{sys.executable}\nanimated={animated!r}\n"
+        f"#!{sys.executable}\nanimated={animated!r}\nshow_ms={show_ms!r}\n"
         + """
 import sys, json, socket, struct
 with open(sys.argv[sys.argv.index('-taikoJob')+1],encoding="utf-8") as f:
     job=json.load(f)
+assert job['showTimingMs'] is show_ms
 part=job['width']*job['height']//2
 frame=bytes((10,30,220))*part+bytes((240,30,15))*part
 s=socket.create_connection(('127.0.0.1',job['port']))
@@ -191,7 +192,8 @@ s.close()
     monkeypatch.setattr(media, "Stage", lambda _: pytest.fail("legacy stage selected"))
     take = take_for_test()
     out = tmp_path / "recording.mp4"
-    duration = media.render(take, out, player=player, native_sound=False)
+    options = {"show_timing_ms": True} if show_ms else {}
+    duration = media.render(take, out, player=player, native_sound=False, **options)
     assert take.final.points == 678900
 
     def frame(at):

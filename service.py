@@ -187,6 +187,10 @@ class Studio:
     def full_result(self):
         return self.renderer == LIGHT and bool(self.config.get("full_result", False))
 
+    @property
+    def show_timing_ms(self):
+        return self.config.get("show_timing_ms", False) is True
+
     def fps(self):
         fps = str(self.config.get("fps", 30))
         if fps == "20" and self.renderer == CAPTURE:
@@ -365,6 +369,7 @@ class Studio:
                     credit=credit,
                     matched=matched,
                     full_result=self.full_result,
+                    show_timing_ms=self.show_timing_ms,
                     ffmpeg_exe=ffmpeg_exe,
                 )
                 if job.stop.is_set():
@@ -407,7 +412,11 @@ class Studio:
                 if self.active:
                     raise Problem("正在生成视频，请稍后再预览。")
                 return await asyncio.to_thread(
-                    preview, look, await self.theme(background), level
+                    preview,
+                    look,
+                    await self.theme(background),
+                    level,
+                    show_timing_ms=self.show_timing_ms,
                 )
         costume = await self.dressing.resolve(player, look, preview=True)
         if self.active:

@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock
 
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageChops
 
 from .. import __main__, media
 from ..appearance import normalize
@@ -281,38 +281,112 @@ def test_local_theme_v1_static_layers_and_atlas(tmp_path):
 
 @pytest.mark.parametrize("level,full", [(0, False), (15.5, True)])
 def test_blank_play_and_result_keep_foreground(tmp_path, level, full):
-    for key in (
+    hidden = (
         "header_png",
         "scene_png",
         "dancer0",
         "sky",
         "result_header",
         "don_back",
-    ):
+        "player",
+        "stamp0",
+        "rating_good",
+        "rating_bad",
+        "actor_idle",
+        "actor_don",
+        "actor_roll1",
+        "actor_rest",
+        "actor_cheer",
+        "actor_sad",
+        "actor_friend0",
+    )
+    for key in hidden:
         Image.new("RGB", (12, 12), "blue").save(resource(tmp_path, key))
     Image.new("RGB", (30, 40), "red").save(resource(tmp_path, "drum"))
     theme = Theme.read({"background": "空白", "theme_dir": str(tmp_path)})
     take = demo(level)
     play = Playback(take, theme, full_result=full)
-    assert not {
-        "header",
-        "scene",
-        "dancer0",
-        "sky",
-        "result_header",
-        "don_back",
-    }.intersection(play.layers)
+    assert set(hidden).issubset(theme.paths)
+    assert all(key.removesuffix("_png") not in play.layers for key in hidden)
+    assert not play.hero and not play.board.hero and play.board.reaction is None
     white = (255, 255, 255)
     assert play.frame(-0.2).getpixel((200, 200)) == (255, 0, 0)
-    for time in (-0.2, 2.07, 6.3):
+    for time in (-0.2, 2.07, 5.2, 6.3, 8.12):
         frame = np.asarray(play.frame(time))
+        assert np.all(frame[:105, 60:190] == 255)
         assert np.all(frame[310:, :] == 255)
         assert np.any(frame[140:240, 300:] != 255)
     for t in (0, 0.5, play.result_seconds):
         frame = play.outro(t)
         assert frame.getpixel((900, 520)) == frame.getpixel((30, 20)) == white
-    assert np.any(np.asarray(play.result)[100:310, 20:470] != 255)
+        assert np.all(np.asarray(frame)[90:, :230] == 255)
+    assert np.any(np.asarray(play.result)[100:310, 450:510] != 255)
     assert not Theme.read({}).blank
+
+
+@pytest.mark.parametrize("background", ["默认", "空白"])
+def test_timing_ms_is_opt_in_and_keeps_judgements(background):
+    take = demo(9.5)
+    theme = Theme.read({"background": background})
+    default = Playback(take, theme)
+    enabled = Playback(take, theme, show_timing_ms=True)
+    for hit in (default.taps[1], default.taps[3]):
+        t = hit.time + 0.04
+        diff = ImageChops.difference(default.frame(t), enabled.frame(t))
+        left, top, right, bottom = diff.getbbox()
+        assert 135 <= left < right <= 266 and 105 <= top < bottom <= 135
+        normal = Image.new("RGB", diff.size)
+        default.feedback(normal, t)
+        assert normal.getbbox() and not normal.crop((135, 105, 266, 135)).getbbox()
+    assert default.frame(5.4) == enabled.frame(5.4)
+
+
+def test_roll_passes_target_while_balloon_waits_until_pop_or_timeout():
+    from ..playback import EDGE, X, travel
+
+    play = Playback(demo(14.5), Theme())
+
+    def at(t, note):
+        return [
+            (x, right, hit)
+            for n, x, right, hit in play.lane_notes(t, X, EDGE, travel)
+            if n is note
+        ]
+
+    small, balloon, big, expired = play.long
+    for note in (small, big):
+        [(x, right, hit)] = at(note.end + 0.04, note)
+        assert x < 0 and EDGE < right < X and hit.note is note
+        assert not at(note.end + 0.5, note)
+    [(x, right, hit)] = at(8.12, balloon)
+    assert x == right == X and hit.count == 5
+    assert not at(8.3, balloon)
+    row = list(play.lane_notes(expired.end - 0.01, X, EDGE, travel))
+    assert row[0][0] is expired and any(n.tap for n, *_ in row[1:])
+    assert not at(expired.end, expired)
+    for t in (5.4, 8.18, 8.24, 13.9):
+        frame = play.frame(t)
+        play.frame(0)
+        assert frame == play.frame(t)
+
+
+def test_long_note_counters_count_in_opposite_directions_and_retire(monkeypatch):
+    from .. import long_notes
+
+    play = Playback(demo(14.5), Theme())
+    numbers = []
+    original = long_notes.lettering
+
+    def digits(number, *args):
+        numbers.append(number)
+        return original(number, *args)
+
+    monkeypatch.setattr(long_notes, "lettering", digits)
+    for t in (4.85, 5.4, 6.6, 8.12, 8.18, 8.24, 8.45, 13.9, 14.01):
+        play.feedback(Image.new("RGB", play.base.size), t)
+    # The fan clears on the next ordinary strike. Zero lingers briefly on
+    # a pop, while a timeout simply removes the last remaining count.
+    assert numbers == [2, 27, 4, 1, 0, 52]
 
 
 @pytest.mark.asyncio
@@ -326,7 +400,11 @@ async def test_blank_preview_and_chat_are_per_play(tmp_path):
         blank = await studio.preview_look(None, {}, background=args["background"])
         with Image.open(BytesIO(blank)) as frame:
             assert frame.getpixel((475, 455)) == (255, 255, 255)
+            assert frame.getpixel((108, 65)) == (255, 255, 255)
         assert before != blank and before == await studio.preview_look(None, {})
+        assert not studio.show_timing_ms
+        studio.config["show_timing_ms"] = True
+        assert blank != await studio.preview_look(None, {}, background="空白")
         studio.config["background"] = "空白"
         assert (await studio.theme()).blank and not (await studio.theme("默认")).blank
         with pytest.raises(Problem, match="背景主题"):
@@ -338,17 +416,17 @@ async def test_blank_preview_and_chat_are_per_play(tmp_path):
         await studio.close()
 
 
-def test_cli_blank_is_optional(tmp_path, monkeypatch):
+def test_cli_blank_and_timing_are_independent(tmp_path, monkeypatch):
     rendered = []
 
     def render(take, output, audio, **options):
-        rendered.append(options["theme"].blank)
+        rendered.append((options["theme"].blank, options["show_timing_ms"]))
         return 1
 
     monkeypatch.setattr(__main__, "render", render)
-    for opts in ([], ["--blank"]):
+    for opts in ([], ["--blank"], ["--show-ms"], ["--blank", "--show-ms"]):
         __main__.main(["-o", str(tmp_path / "demo.mp4"), *opts])
-    assert rendered == [False, True]
+    assert rendered == [(False, False), (True, False), (False, True), (True, True)]
 
 
 def test_pointer_and_untrusted_theme_paths(tmp_path):

@@ -135,16 +135,3 @@ def difficulty(p, layers, chart, x, y, size):
         width=44,
     )
     return True
-
-
-def roll(draw, x, y, tail, note):
-    r = 28 if note.kind == 6 else 20
-    draw.rounded_rectangle(
-        (x - r, y - r, tail + r, y + r),
-        r,
-        fill="#ff9168" if note.balloon else "#ffcd55",
-        outline="#ffffff",
-        width=3,
-    )
-    for dx in (-6, 6):
-        draw.ellipse((x + dx - 2, y - 4, x + dx + 2, y + 1), fill="#382419")

@@ -191,36 +191,21 @@ def landscape():
     return im.resize((W, H), Image.Resampling.LANCZOS)
 
 
-@lru_cache(maxsize=12)
+@lru_cache(maxsize=4)
 def disk(kind):
-    size = 62 if kind in (3, 4, 6, 9) else 46
+    size = 62 if kind in (3, 4) else 46
     im = Image.new("RGBA", (192, 192))
     d = ImageDraw.Draw(im)
-    color = {
-        1: RED,
-        2: BLUE,
-        3: RED,
-        4: BLUE,
-        5: GOLD,
-        6: GOLD,
-        7: "#ff99b4",
-        9: "#ff99b4",
-    }[kind]
+    color = RED if kind in (1, 3) else BLUE
     circle(d, 96, 96, 93, PAPER, "#080f2a", 10)
     circle(d, 96, 96, 75, color, INK, 5)
     d.arc((32, 32, 160, 160), 200, 300, "#ffffffa0", 6)
     if kind in (1, 3):
         circle(d, 96, 96, 31, INK)
         circle(d, 96, 96, 15, PAPER)
-    elif kind in (2, 4):
+    else:
         d.polygon(((96, 53), (139, 96), (96, 139), (53, 96)), INK)
         d.polygon(((96, 76), (116, 96), (96, 116), (76, 96)), PAPER)
-    elif kind in (5, 6):
-        for i in (-18, 18):
-            d.line([(76 + i, 67), (99 + i, 96), (76 + i, 125)], INK, 15)
-    else:
-        star(d, 96, 96, 48, INK)
-        star(d, 96, 96, 22, PAPER)
     return im.resize((size, size), Image.Resampling.LANCZOS)
 
 
@@ -475,16 +460,57 @@ class Timeline:
         self.lines = [t for t, _ in take.chart.bars]
         self.long = [n for n in take.chart.notes if not n.tap]
         self.starts = [n.time for n in self.long]
+        self.long_hits = [h for h in take.hits if h.count]
+        self.long_times = [h.time for h in self.long_hits]
         self.end = take.chart.duration + 0.65
 
     def upcoming(self, t):
         c = self.take.chart
-        a = bisect_left(self.notes, t - 0.7)
+        # Keep a tail until it has passed behind either renderer's left cover,
+        # including at the slowest scroll speed. Its head may be much older.
+        cutoff = t - 0.95
+        a = bisect_left(self.notes, cutoff)
         visible = c.notes[a : min(a + 192, bisect_right(self.notes, t + 5))]
-        p = bisect_left(self.starts, t - 0.7)
-        if p and self.long[p - 1].end >= t:
+        p = bisect_left(self.starts, cutoff)
+        if p and self.long[p - 1].end >= cutoff:
             visible = [self.long[p - 1], *visible]
         return visible
+
+    def last_long_hit(self, t):
+        i = bisect_right(self.long_times, t)
+        return self.long_hits[i - 1] if i else None
+
+    def lane_notes(self, t, judge, edge, speed):
+        """Visible heads, tail centres and each long note's own last strike."""
+        # The inflated pouch can otherwise cover the first note after a
+        # balloon that is about to time out. Paint it behind the approaching row.
+        hit = self.last_long_hit(t)
+        inflated = None
+        if hit and hit.verdict == "气球" and t < hit.note.end:
+            inflated = hit.note
+            yield inflated, judge, judge, hit
+        for note in reversed(self.upcoming(t)):
+            if note is inflated or self.done.get(id(note), math.inf) <= t:
+                continue
+            v = speed(note.speed)
+            x = round(judge + (note.time - t) * v)
+            if x > W + 48:
+                continue
+            if note.tap:
+                if x >= edge - 48:
+                    yield note, x, x, None
+                continue
+            if note.balloon:
+                if t < note.end:
+                    x = max(judge, x)
+                    yield note, x, x, None
+                continue
+            right = round(judge + (note.end - t) * v)
+            if right < edge - 60:
+                continue
+            # A new roll can start while the previous cap is still on screen.
+            hit = self.last_long_hit(min(t, note.end))
+            yield note, x, right, hit if hit and hit.note is note else None
 
 
 class Stage(Timeline):
@@ -535,30 +561,18 @@ class Stage(Timeline):
                 if last < 0.06
                 else "#bb675b",
             )
-        # Include a sustained roll even if its head has passed off screen.
-        visible = self.upcoming(t)
-        for n in reversed(visible):
-            if self.done.get(id(n), math.inf) <= t or not n.tap and n.end < t:
+        # Import after the low-level drawing helpers in this module are ready.
+        from .long_notes import draw_long_note, draw_pop
+
+        draw_pop(im, {}, X, Y, self.last_long_hit(t), t)
+        for n, x, right, strike in self.lane_notes(t, X, 145, px_per_second):
+            if n.tap:
+                paste(im, disk(n.kind), x, Y)
                 continue
-            v = px_per_second(n.speed)
-            x = round(X + (n.time - t) * v)
-            if not n.tap:
-                x = max(X, x)
-            if x > W + 35 or x < 134:
-                continue
-            if not n.tap:
-                right = min(W + 55, round(X + (n.end - t) * v))
-                size = 18 if n.kind in (5, 7) else 25
-                color = "#ff86ab" if n.balloon else GOLD
-                d.rounded_rectangle(
-                    (x - size, Y - size, right + size, Y + size), size, color, INK, 4
-                )
-                if n.balloon:
-                    remaining = n.target - (h.count if h and h.note is n else 0)
-                    label(
-                        d, x, 273, remaining if n.target else "∞", 14, PAPER, stroke=2
-                    )
-            paste(im, disk(n.kind), x, Y)
+            draw_long_note(im, {}, n, x, Y, right, None, strike, t)
+            if n.balloon:
+                remaining = n.target - (strike.count if strike else 0)
+                label(d, x, 273, remaining if n.target else "∞", 14, PAPER, stroke=2)
         d.rectangle((0, 175, 144, 310), "#be3946")
         for j in range(-60, 145, 24):
             d.line(

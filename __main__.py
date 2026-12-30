@@ -32,7 +32,8 @@ def main(argv=None):
         "--audio", type=Path, help="指定配乐，默认自动匹配同目录同名音频"
     )
     music.add_argument("--no-audio", action="store_true", help="仅保留鼓声和主题音效")
-    parser.add_argument("--blank", action="store_true", help="使用白色空白背景")
+    parser.add_argument("--blank", action="store_true", help="使用白底并隐藏鼓手和伴舞")
+    parser.add_argument("--show-ms", action="store_true", help="显示提前或偏晚的毫秒数")
     parser.add_argument(
         "--theme", type=Path, help="本地主题目录或 OurTaikoPlay 源码工程"
     )
@@ -98,6 +99,7 @@ def main(argv=None):
             theme=theme,
             matched=bool(args.audio),
             full_result=args.full_result,
+            show_timing_ms=args.show_ms,
         )
     except (Problem, OSError) as exc:
         parser.error(str(exc))

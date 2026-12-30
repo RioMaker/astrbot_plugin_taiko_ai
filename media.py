@@ -443,6 +443,7 @@ def render(
     matched=False,
     native_sound=True,
     full_result=False,
+    show_timing_ms=False,
     size_limit=LIMIT,
     ffmpeg_exe=None,
 ):
@@ -460,7 +461,15 @@ def render(
     lead = max(1.5 - min(0, chart.notes[0].time), -chart.offset if audio else 0)
     play_frames = math.ceil((lead + chart.duration + 0.65) * fps)
     stage = (
-        Playback(take, theme, appearance, full_result=full_result) if theme else None
+        Playback(
+            take,
+            theme,
+            appearance,
+            full_result=full_result,
+            show_timing_ms=show_timing_ms,
+        )
+        if theme
+        else None
     )
     result_seconds = stage.result_seconds if stage else RESULT_SECONDS
     frames = play_frames + result_seconds * fps
@@ -591,6 +600,7 @@ def render(
                     cancel,
                     appearance,
                     native_sound=native,
+                    show_timing_ms=show_timing_ms,
                 )
                 if player
                 else nullcontext()
