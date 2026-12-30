@@ -32,6 +32,7 @@ def main(argv=None):
         "--audio", type=Path, help="指定配乐，默认自动匹配同目录同名音频"
     )
     music.add_argument("--no-audio", action="store_true", help="仅保留鼓声和主题音效")
+    parser.add_argument("--blank", action="store_true", help="使用白色空白背景")
     parser.add_argument(
         "--theme", type=Path, help="本地主题目录或 OurTaikoPlay 源码工程"
     )
@@ -85,6 +86,7 @@ def main(argv=None):
                 if path
             }
         )
+        theme.blank = args.blank
         if args.theme and not theme.paths:
             print("源码目录中没有可用的主题素材，将使用随包的单人布局与内置画面。")
         take = perform(chart, profile, arcade=True)

@@ -204,7 +204,7 @@ class Backdrop:
         return im
 
 
-def panel(take, look, layers):
+def panel(take, look, layers, *, blank=False):
     p = Art(W, H)
 
     def layer(key, rect):
@@ -221,7 +221,7 @@ def panel(take, look, layers):
             return True
         return False
 
-    if not layer("result_header", (0, 0, W, 88)):
+    if not blank and not layer("result_header", (0, 0, W, 88)):
         p.box(0, 0, W, 85, "#e5b43d")
         p.box(0, 0, W, 82, "#fffdfa")
         if "tja" in layers:
@@ -265,7 +265,7 @@ def panel(take, look, layers):
         for j in range(5):
             _, y = centre(RESULT[f"Judge{j}_0"])
             p.box(258, y - 15.5, 186, 31, "#e1d8d6" if not j % 2 else "#fffafa", 4)
-    if not layer("don_back", RESULT["DonBack"]):
+    if not blank and not layer("don_back", RESULT["DonBack"]):
         p.box(30, 303, 422, 177, RED, 18)
         p.box(30, 303, 422, 30, RED)
         for i in range(6):
@@ -326,7 +326,7 @@ def bubble(seq, stats, layers):
 
 
 class ResultBoard:
-    def __init__(self, take, look, layers, hero, sequence, full):
+    def __init__(self, take, look, layers, hero, sequence, full, *, blank=False):
         self.seq = sequence
         self.speed = sequence.speed(full)
         self.take = take
@@ -337,9 +337,12 @@ class ResultBoard:
             stamp = layers.get("rating_good" if sequence.clear else "rating_bad")
             if stamp is not None:
                 self.reaction = stamp.resize((144, 144), Image.Resampling.LANCZOS)
-        self.normal = Backdrop(layers, False)
-        self.success = Backdrop(layers, True) if self.seq.clear else None
-        self.panel = panel(take, look, layers)
+        self.normal = None if blank else Backdrop(layers, False)
+        self.success = Backdrop(layers, True) if self.seq.clear and not blank else None
+        self.base = (
+            self.normal.base if self.normal else Image.new("RGB", (W, H), "white")
+        )
+        self.panel = panel(take, look, layers, blank=blank)
         stats = take.final
         self.values = (
             stats.good,
@@ -385,15 +388,16 @@ class ResultBoard:
         since = t - seq.message_at / self.speed
         clear = curve("bg_success", 5 + 60 * since) if self.success else 0
         if clear < 1:
-            im = self.normal.draw(t, -1)
+            im = self.normal.draw(t, -1) if self.normal else self.base.copy()
         if clear > 0:
             success = self.success.draw(t, since)
             im = success if clear >= 1 else Image.blend(im, success, clear)
         d = ImageDraw.Draw(im)
-        for j in range(12):
-            size = math.sin(t * 4.7 + j * 2.8)
-            if size > 0:
-                star(d, 480 + j * 119 % 483, 103 + j * 83 % 390, 13 * size, WHITE)
+        if self.normal:
+            for j in range(12):
+                size = math.sin(t * 4.7 + j * 2.8)
+                if size > 0:
+                    star(d, 480 + j * 119 % 483, 103 + j * 83 % 390, 13 * size, WHITE)
         im.paste(self.panel, (0, 0), self.panel)
         if self.reaction is not None and since >= 0:
             bounce = 13 * math.sin(math.pi * min(1, since / 0.42))
@@ -472,7 +476,7 @@ class ResultBoard:
                     )
         if now < seq.fade_end:
             im = Image.blend(
-                self.normal.base,
+                self.base,
                 im,
                 max(0, (now - CLOCK["FadeInDelay"]) / CLOCK["FadeIn"]),
             )

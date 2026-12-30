@@ -53,6 +53,7 @@ async def test_plugin_and_quoted_tja(
 
     assert config["admin_only"] is True
     assert config["renderer"] == "OurTaikoPlay 轻量"
+    assert config["background"] == "默认" and not config["ourtaiko_audio_dir"]
     if player:
         config["renderer"] = "OurTaikoPlay 录制"
         config["ourtaiko_player"] = player
@@ -70,6 +71,7 @@ async def test_plugin_and_quoted_tja(
     await plugin.initialize()
     try:
         defaults = json.loads((await plugin.defaults()).body)
+        assert defaults["background"] == "默认"
         assert defaults["follow_level"] is True
         assert defaults["roll"] == defaults["balloon"] == 23.3
         assert len(defaults["scale"]) == 311
@@ -130,7 +132,7 @@ async def test_long_play_reminder_and_send_time(tmp_path, monkeypatch, cancel):
     plugin.studio = service.Studio(tmp_path, {"renderer": "内置舞台"})
     release = asyncio.Event()
 
-    async def prepare_theme():
+    async def prepare_theme(background=None):
         await release.wait()
 
     async def send_video(_):

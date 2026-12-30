@@ -13,9 +13,10 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from .. import media
+from .. import __main__, media
 from ..appearance import normalize
 from ..chart import Problem, parse
+from ..inputs import command
 from ..ourtaiko import CAPTURE, LIGHT, player_path, renderer_name
 from ..performance import ASSETS, Profile, Stats, perform
 from ..playback import Playback, combo_tile, flames, rate_tenths, rate_tile
@@ -276,6 +277,78 @@ def test_local_theme_v1_static_layers_and_atlas(tmp_path):
     resource(root, "scene").write_bytes(b"OTAN\1\0xx")
     with pytest.raises(Problem, match="otanim"):
         theme.load(False)
+
+
+@pytest.mark.parametrize("level,full", [(0, False), (15.5, True)])
+def test_blank_play_and_result_keep_foreground(tmp_path, level, full):
+    for key in (
+        "header_png",
+        "scene_png",
+        "dancer0",
+        "sky",
+        "result_header",
+        "don_back",
+    ):
+        Image.new("RGB", (12, 12), "blue").save(resource(tmp_path, key))
+    Image.new("RGB", (30, 40), "red").save(resource(tmp_path, "drum"))
+    theme = Theme.read({"background": "空白", "theme_dir": str(tmp_path)})
+    take = demo(level)
+    play = Playback(take, theme, full_result=full)
+    assert not {
+        "header",
+        "scene",
+        "dancer0",
+        "sky",
+        "result_header",
+        "don_back",
+    }.intersection(play.layers)
+    white = (255, 255, 255)
+    assert play.frame(-0.2).getpixel((200, 200)) == (255, 0, 0)
+    for time in (-0.2, 2.07, 6.3):
+        frame = np.asarray(play.frame(time))
+        assert np.all(frame[310:, :] == 255)
+        assert np.any(frame[140:240, 300:] != 255)
+    for t in (0, 0.5, play.result_seconds):
+        frame = play.outro(t)
+        assert frame.getpixel((900, 520)) == frame.getpixel((30, 20)) == white
+    assert np.any(np.asarray(play.result)[100:310, 20:470] != 255)
+    assert not Theme.read({}).blank
+
+
+@pytest.mark.asyncio
+async def test_blank_preview_and_chat_are_per_play(tmp_path):
+    studio = Studio(tmp_path, {"background": "默认"})
+    try:
+        args = command("/aiplay 14.5 示例 主题=空白")
+        assert args["song"] == "示例" and args["background"] == "空白"
+        assert command("/aiplay O42 背景＝默认")["background"] == "默认"
+        before = await studio.preview_look(None, {})
+        blank = await studio.preview_look(None, {}, background=args["background"])
+        with Image.open(BytesIO(blank)) as frame:
+            assert frame.getpixel((475, 455)) == (255, 255, 255)
+        assert before != blank and before == await studio.preview_look(None, {})
+        studio.config["background"] = "空白"
+        assert (await studio.theme()).blank and not (await studio.theme("默认")).blank
+        with pytest.raises(Problem, match="背景主题"):
+            await studio.theme("../unsafe")
+        studio.config["renderer"] = "内置舞台"
+        with pytest.raises(Problem, match="轻量"):
+            await studio.theme("空白")
+    finally:
+        await studio.close()
+
+
+def test_cli_blank_is_optional(tmp_path, monkeypatch):
+    rendered = []
+
+    def render(take, output, audio, **options):
+        rendered.append(options["theme"].blank)
+        return 1
+
+    monkeypatch.setattr(__main__, "render", render)
+    for opts in ([], ["--blank"]):
+        __main__.main(["-o", str(tmp_path / "demo.mp4"), *opts])
+    assert rendered == [False, True]
 
 
 def test_pointer_and_untrusted_theme_paths(tmp_path):

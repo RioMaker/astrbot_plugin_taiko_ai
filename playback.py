@@ -290,16 +290,17 @@ def judge_panel(layers):
     return canvas.resize((w // 2, h // 2), Image.Resampling.LANCZOS)
 
 
-def base_frame(layers):
-    im = Image.new("RGB", (W, H), INK)
-    top, bottom = scenery()
-    im.paste(top)
-    if "room" in layers and "scene" not in layers:
-        bottom = lantern_stage(layers["room"])
-    im.paste(bottom, (0, 270))
-    for key, y, h in (("header", 0, 138), ("scene", 270, 270)):
-        if key in layers:
-            paste(im, layers[key], W / 2, y + h / 2)
+def base_frame(layers, *, blank=False):
+    im = Image.new("RGB", (W, H), "white" if blank else INK)
+    if not blank:
+        top, bottom = scenery()
+        im.paste(top)
+        if "room" in layers and "scene" not in layers:
+            bottom = lantern_stage(layers["room"])
+        im.paste(bottom, (0, 270))
+        for key, y, h in (("header", 0, 138), ("scene", 270, 270)):
+            if key in layers:
+                paste(im, layers[key], W / 2, y + h / 2)
     paste(im, judge_panel(layers), *centre(PLAY["JudgeCounter"]))
     for j, (word, tint) in enumerate(
         zip(("良率", "良", "可", "不可", "连打数"), (GOLD, GOLD, WHITE, CYAN, GOLD))
@@ -387,7 +388,8 @@ class Playback(Timeline):
         look = normalize(look or {})
         chart = take.chart
         self.layers = theme.load(take.final.soul >= take.clear_at)
-        self.base = base_frame(self.layers)
+        self.blank = theme.blank
+        self.base = base_frame(self.layers, blank=self.blank)
         self.title, self.title_location = song_title(take.chart, self.layers)
         self.credit = None
         self.panel = left_panel(take, look, self.layers)
@@ -463,6 +465,7 @@ class Playback(Timeline):
             self.hero,
             self.sequence,
             self.full_result,
+            blank=self.blank,
         )
 
     def dancer_pose(self, kind, beat, step, offset):
@@ -698,7 +701,8 @@ class Playback(Timeline):
         step = math.floor(beat * 4) % 8
         g = bisect_right(self.fever, t)
         fever = g and self.take.chart.fever[g - 1][1]
-        self.dancers(im, t, beat, step, stats.soul, fever)
+        if not self.blank:
+            self.dancers(im, t, beat, step, stats.soul, fever)
         self.lane(im, t, beat, t - self.fever[g - 1] if fever else None, hit, age)
         im.paste(self.panel, (0, TOP))
         k = bisect_right(self.presses, t)

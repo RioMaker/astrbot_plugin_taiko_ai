@@ -43,6 +43,8 @@ KEYS = {
     "轨道": "side",
     "分支": "route",
     "署名": "credit",
+    "主题": "background",
+    "背景": "background",
 }
 
 

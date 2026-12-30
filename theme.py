@@ -109,6 +109,12 @@ FILES = {
 @dataclass
 class Theme:
     paths: dict[str, Path] = field(default_factory=dict)
+    blank: bool = False
+
+    def set_background(self, value):
+        if value not in ("默认", "空白"):
+            raise Problem("背景主题可选「默认」或「空白」。")
+        self.blank = value == "空白"
 
     @classmethod
     def read(cls, config, *, data_dir=None):
@@ -138,6 +144,7 @@ class Theme:
                 theme.paths.update(
                     cls._from_folder(Path(tja).expanduser(), tja=True).paths
                 )
+            theme.set_background(config.get("background", "默认"))
             return theme
         except (OSError, RuntimeError) as exc:
             raise Problem("无法读取轻量主题素材，请检查目录路径和读取权限。") from exc
@@ -247,6 +254,20 @@ class Theme:
             ("fuji_clear", tuple(map(round, RESULT["Fuji"][2:]))),
             ("atlas", None),
         ):
+            if self.blank and (
+                key
+                in (
+                    "header",
+                    "scene",
+                    "clear",
+                    "footer",
+                    "room",
+                    "result_header",
+                    "don_back",
+                )
+                or key.startswith(("sky", "fuji", "cloud", "dancer"))
+            ):
+                continue
             if "tja_disc" in self.paths and key in ("atlas", "target"):
                 continue
             if not clear and (

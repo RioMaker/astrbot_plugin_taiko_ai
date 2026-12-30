@@ -61,6 +61,10 @@
             <button type="button" id="showLook" aria-pressed="false" aria-controls="look">小咚装扮</button>
           </div>
           <div id="setup">
+            <div class="line" id="backgroundRow" hidden>
+              <label for="background">背景主题</label>
+              <select id="background"><option value="默认">默认舞台</option><option value="空白">空白背景（纯白）</option></select>
+            </div>
             <div class="line"><label for="course">谱面难度</label><select id="course"></select></div>
             <div class="line rank">
               <label for="level">AI 段位</label>
@@ -80,6 +84,11 @@
             <div id="music" class="row" hidden>
               <div role="status"><b id="musicState"></b><small id="musicSource"></small></div>
               <button id="matchAgain" type="button" hidden>重新匹配</button>
+            </div>
+            <div id="libraryRow" class="row">
+              <small id="libraryHint">可选择本机 ESE 目录。生成时只上传匹配的单曲。</small>
+              <button id="connectLibrary" type="button" aria-describedby="libraryHint">选择本机曲库</button>
+              <input id="libraryFolder" type="file" webkitdirectory multiple hidden>
             </div>
             <div class="row upload"><label id="audioLabel" for="audio">配乐文件（可选）</label><button type="button" id="clear" hidden>移除配乐</button></div>
             <input id="audio" type="file" accept=".ogg,.opus,.wav,.mp3,.m4a,.flac,.aac">

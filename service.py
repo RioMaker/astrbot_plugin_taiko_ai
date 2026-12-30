@@ -19,7 +19,7 @@ from .cloud_looks import DressingRoom
 from .encoder import ffmpeg
 from .fitting import FittingRoom
 from .inputs import get_attachment, prepare
-from .library import Library
+from .library import Library, exact_file
 from .media import format_elapsed, render
 from .ourtaiko import CAPTURE, LIGHT, player_path, renderer_name
 from .performance import ASSETS, Profile, perform
@@ -59,7 +59,9 @@ class Studio:
     def __init__(self, root, config):
         self.root = Path(root).resolve()
         self.config = config
-        self.library = Library(self.root, config.get("audio_dir", ""))
+        self.library = Library(
+            self.root, config.get("audio_dir", ""), config.get("ourtaiko_audio_dir", "")
+        )
         self.folder = self.root / "temporary"
         self.folder.mkdir(exist_ok=True, parents=True)
         (self.root / "audio").mkdir(exist_ok=True)
@@ -135,7 +137,9 @@ class Studio:
             raise Problem("找不到演奏任务，可能已过期。")
         return job
 
-    async def soundtrack(self, song, player, *, refresh=False):
+    async def soundtrack(
+        self, song, player, *, refresh=False, local_only=False, offline=False
+    ):
         # Explicit music mounts are independent of the optional costume path.
         game_cache = None
         if self.config.get("game_audio", True):
@@ -151,15 +155,28 @@ class Studio:
                 source = "OurTaikoPlay 缓存"
             else:
                 source = "已连接曲库"
+        elif not local_only:
+            audio = await self.library.shared_audio(
+                song, refresh=refresh, offline=offline
+            )
+            if audio:
+                source = "OurTaikoPlay 授权库"
         return audio, source
 
     @property
     def renderer(self):
         return renderer_name(self.config)
 
-    async def theme(self):
+    async def theme(self, background=None):
         if self.renderer == LIGHT:
-            return await asyncio.to_thread(Theme.read, self.config, data_dir=self.root)
+            cfg = (
+                self.config
+                if background is None
+                else dict(self.config, background=background)
+            )
+            return await asyncio.to_thread(Theme.read, cfg, data_dir=self.root)
+        if background is not None:
+            raise Problem("切换背景主题请使用 OurTaikoPlay 轻量模式。")
         return None
 
     @property
@@ -218,6 +235,7 @@ class Studio:
                 credit,
                 look,
                 args.get("require_music") is True,
+                args.get("background"),
             )
         )
         return token, job
@@ -236,6 +254,7 @@ class Studio:
         credit,
         look,
         require_music,
+        background,
     ):
         try:
             with TemporaryDirectory(dir=self.folder, prefix="record-") as tmp:
@@ -243,7 +262,7 @@ class Studio:
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
                 player = player_path(self.config, self.root)
-                theme = await self.theme()
+                theme = await self.theme(background)
                 appearance = look if theme else None
                 if player:
                     await self.fitting.close()
@@ -257,6 +276,7 @@ class Studio:
                 audio_source = ""
                 source = "导入谱面"
                 song = None
+                imported = data is not None
                 if data is not None:
                     if title:
                         raise Problem("已上传 TJA，请清空歌名或移除谱面后再点歌。")
@@ -272,12 +292,21 @@ class Studio:
                     ) + song.code
                     job.phase = f"正在获取 {song.title}"
                     data = await self.library.chart(song)
-                if song and not audio:
+                if song and audio and require_music:
+                    if not song.has_recording or not await asyncio.to_thread(
+                        exact_file, self.folder, audio, song
+                    ):
+                        raise Problem("本机曲库文件与所选曲目不符，请重新匹配。")
+                    matched = True
+                    audio_source = "本机曲库"
+                elif song and not audio:
                     job.phase = "正在核对谱面对应的原曲"
-                    audio, audio_source = await self.soundtrack(song, player)
+                    audio, audio_source = await self.soundtrack(
+                        song, player, offline=imported
+                    )
                     matched = bool(audio)
-                    if matched and not credit:
-                        credit = " · ".join(filter(None, (song.subtitle, song.title)))
+                if matched and not credit:
+                    credit = " · ".join(filter(None, (song.subtitle, song.title)))
                 if require_music and not audio:
                     raise Problem("原曲已不可用，请检查已连接曲库或上传配乐。")
                 if job.stop.is_set():
@@ -295,6 +324,8 @@ class Studio:
                 )
                 engine = "OurTaikoPlay 原版音效" if player else self.renderer
                 if theme:
+                    if theme.blank:
+                        engine += " · 空白背景"
                     engine += f" · {theme.sound}"
                     if not audio and any(key.startswith("cue_") for key in theme.paths):
                         mode = "无配乐"
@@ -351,7 +382,7 @@ class Studio:
         except OSError:
             LOG.warning("装扮缓存清理失败", exc_info=True)
 
-    async def preview_look(self, player, look, level=8):
+    async def preview_look(self, player, look, level=8, *, background=None):
         if self.active:
             raise Problem("正在生成视频，请稍后再预览。")
         if not player:
@@ -360,7 +391,9 @@ class Studio:
             async with self.preview_lock:
                 if self.active:
                     raise Problem("正在生成视频，请稍后再预览。")
-                return await asyncio.to_thread(preview, look, await self.theme(), level)
+                return await asyncio.to_thread(
+                    preview, look, await self.theme(background), level
+                )
         costume = await self.dressing.resolve(player, look, preview=True)
         if self.active:
             raise Problem("正在生成视频，请稍后再预览。")

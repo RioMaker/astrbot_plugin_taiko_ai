@@ -30,6 +30,7 @@ HELP = """太鼓 AI 演奏
 /ai 千本樱    /ai O1748 里
 /aiplay 超人 千本樱    /aiplay 14.5 O1748 里
 /ai 本地    /aiplay L1    点歌自动匹配原曲
+/aiplay 示例 主题=空白    轻量模式使用白底
 /airandom 10    /ai random 松8
 曲名前可写段位名（如超人、金超人、金虹达人）或数值（0～15.5，步长 0.05）。省略时使用默认段位。
 演奏默认表鬼。随机只写星级时，从表鬼和里谱中抽一首。
@@ -293,6 +294,7 @@ class TaikoAI(Star):
                 "renderer": self.studio.renderer,
                 "light": self.studio.renderer == LIGHT,
                 "theme_name": theme_name,
+                "background": cfg.get("background", "默认"),
                 "full_result": self.studio.full_result,
                 "sound": sound,
                 "renderer_error": warning,
@@ -340,7 +342,9 @@ class TaikoAI(Star):
         if not player and isinstance(body, dict) and "appearance" in body:
             look = normalize(body["appearance"])
             level = Profile.read(body).level
-            png = await studio.preview_look(player, look, level)
+            png = await studio.preview_look(
+                player, look, level, background=body.get("background")
+            )
         else:
             png = await studio.preview_look(player, normalize(body))
         return json_response(
@@ -370,11 +374,16 @@ class TaikoAI(Star):
         studio = self.studio
         song = await studio.library.choose(request.query.get("code", ""))
         player = player_path(studio.config, studio.root)
+        local = request.query.get("local_library") == "1" and song.has_recording
         audio, source = await studio.soundtrack(
-            song, player, refresh=request.query.get("refresh") == "1"
+            song, player, refresh=request.query.get("refresh") == "1", local_only=local
         )
+        result = {"code": song.code, "available": bool(audio), "source": source}
+        if local and not audio:
+            result["reference"] = {"sha256": song.sha, "size": song.size}
+            result["shared"] = bool(studio.library.shared)
         return json_response(
-            {"code": song.code, "available": bool(audio), "source": source},
+            result,
             headers={"Cache-Control": "no-store"},
         )
 

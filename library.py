@@ -84,6 +84,17 @@ class Song:
     sha: str
     size: int
 
+    @property
+    def has_recording(self):
+        return (
+            self.source in SOURCES
+            and re.fullmatch("[a-f0-9]{32}", self.uid) is not None
+            and type(self.size) is int
+            and 0 < self.size <= MAX_AUDIO
+            and isinstance(self.sha, str)
+            and re.fullmatch("[0-9a-f]{64}", self.sha) is not None
+        )
+
     def public(self):
         return {
             "code": self.code,
@@ -258,7 +269,10 @@ def verify(data, sha, size):
 
 
 def resource(song, data):
-    obj = json.loads(data)
+    return chart_resource(song, json.loads(data))
+
+
+def chart_resource(song, obj):
     item = obj["resources"]["tja"]
     sha, size, path = item["sha256"], item["size"], item["path"]
     if (
@@ -307,11 +321,38 @@ def trim_charts(base):
             info.unlink(missing_ok=True)
 
 
+def cached_object(base, song):
+    if not base or not base.is_absolute():
+        return None
+    obj = base / "objects" / song.sha[:2] / song.sha
+    try:
+        if exact_file(base, obj, song) and audio_format(obj):
+            return obj
+    except OSError:
+        pass
+    return None
+
+
+def mounted_recording(base, song):
+    # The mount is supplied by the administrator. No paths from the public
+    # manifest, the TJA or the browser are opened.
+    if obj := cached_object(base, song):
+        return obj
+    for ext in AUDIO:
+        path = base / (song.sha + ext)
+        if exact_file(base, path, song):
+            return path
+    return None
+
+
 class Library:
-    def __init__(self, root: Path, audio_dir=""):
+    def __init__(self, root: Path, audio_dir="", ourtaiko_audio_dir=""):
         self.root = root
         self.local = root / "songs"
         self.music = Path(audio_dir).expanduser() if audio_dir else root / "audio"
+        self.shared = (
+            Path(ourtaiko_audio_dir).expanduser() if ourtaiko_audio_dir else None
+        )
         self.songs = []
         self.expires = 0
         self.stale = False
@@ -458,6 +499,11 @@ class Library:
             )
         return matches[0]
 
+    async def fetch_manifest(self, song):
+        return await read_http(
+            f"{SITE}/sources/{song.source}/charts/{song.uid}/resources", 262144
+        )
+
     async def chart(self, song):
         if song.source == "local":
             return await asyncio.to_thread(self.local_chart, song)
@@ -474,9 +520,7 @@ class Library:
                 data = path.read_bytes()
                 if verify(data, sha, size):
                     return data
-            manifest = await read_http(
-                f"{SITE}/sources/{song.source}/charts/{song.uid}/resources", 262144
-            )
+            manifest = await self.fetch_manifest(song)
             sha, size, name = resource(song, manifest)
             data = await read_http(CDN + name, size)
             if not verify(data, sha, size):
@@ -517,39 +561,63 @@ class Library:
                 return paired_audio(self.local / (song.code + ".tja"))
             except (OSError, Problem):
                 return None
-        if not (
-            0 < song.size <= MAX_AUDIO
-            and isinstance(song.sha, str)
-            and re.fullmatch("[0-9a-f]{64}", song.sha)
-        ):
+        if not song.has_recording:
             return None
-        for base in (game_cache, self.music):
-            if not base or not base.is_absolute():
-                continue
-            obj = base / "objects" / song.sha[:2] / song.sha
-            if exact_file(base, obj, song):
-                try:
-                    if audio_format(obj):
-                        return obj
-                except OSError:
-                    continue
-        if not self.music.is_absolute() or not self.music.is_dir():
-            return None
+        if obj := cached_object(self.music, song):
+            return obj
         if time.monotonic() >= self.index_until:
             index = {}
-            for root, dirs, names in os.walk(self.music, followlinks=False):
-                dirs[:] = [d for d in dirs if not d.startswith(".")]
-                for name in names:
-                    file = Path(root) / name
-                    if file.suffix.lower() not in AUDIO or file.is_symlink():
-                        continue
-                    try:
-                        index.setdefault(file.stat().st_size, []).append(file)
-                    except OSError:
-                        pass
+            for base in dict.fromkeys((self.music, self.root / "audio", self.local)):
+                if not base.is_absolute() or not base.is_dir():
+                    continue
+                # Preserve existing administrator-selected library aliases.
+                if base != self.music and base.is_symlink():
+                    continue
+                for root, dirs, names in os.walk(base, followlinks=False):
+                    dirs[:] = [d for d in dirs if not d.startswith(".")]
+                    for name in names:
+                        file = Path(root) / name
+                        if file.suffix.lower() not in AUDIO or file.is_symlink():
+                            continue
+                        try:
+                            index.setdefault(file.stat().st_size, []).append(
+                                (base, file)
+                            )
+                        except OSError:
+                            pass
             self.index = index
             self.index_until = time.monotonic() + 300
-        for path in self.index.get(song.size, []):
-            if exact_file(self.music, path, song):
+        for base, path in self.index.get(song.size, []):
+            if exact_file(base, path, song):
                 return path
-        return None
+        return cached_object(game_cache, song)
+
+    async def shared_audio(self, song, *, refresh=False, offline=False):
+        """Resolve an authorized library object against OurTaikoPlay's resource manifest."""
+        if not self.shared or not self.shared.is_absolute() or not song.has_recording:
+            return None
+        info = self.root / "charts" / (song.uid + ".json")
+        try:
+            if (
+                not refresh
+                and regular_file(info, 262144)
+                and (offline or 0 <= time.time() - info.stat().st_mtime < TTL)
+            ):
+                data = info.read_bytes()
+            elif offline:
+                return None
+            else:
+                data = await asyncio.wait_for(self.fetch_manifest(song), timeout=8)
+            obj = json.loads(data)
+            chart_resource(song, obj)
+            audio = obj["resources"]["audio"]
+            if (
+                audio["sha256"] != song.sha
+                or type(audio["size"]) is not int
+                or audio["size"] != song.size
+            ):
+                return None
+            return await asyncio.to_thread(mounted_recording, self.shared, song)
+        except REMOTE_ERRORS:
+            # A secondary music source must not prevent a drum-only render.
+            return None

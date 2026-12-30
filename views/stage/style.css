@@ -107,6 +107,7 @@ fieldset{border:0;padding:0;min-width:0;margin:0}
 label,summary{font-weight:620}
 .line{margin-bottom:13px}
 .line :is(input,select){width:140px;text-align:right;background:var(--soft);font-variant-numeric:tabular-nums}
+#background{width:160px}
 .rank{display:grid;grid-template-columns:auto minmax(0,1fr) 94px}
 #rank{width:100%;text-align:left}
 #level{font-size:20px;font-weight:750;color:var(--accent);width:100%;padding:5px 8px}
@@ -134,7 +135,9 @@ summary{cursor:pointer;padding:12px 0}
 #music[data-state=found] b{color:#176449}
 :root[data-theme=dark] #music[data-state=found]{background:#173e37}
 :root[data-theme=dark] #music[data-state=found] b{color:#93ead2}
-#matchAgain{font-size:12px;min-height:32px;padding:4px 9px}
+#matchAgain,#connectLibrary{font-size:12px;min-height:32px;padding:4px 9px;flex:none}
+#libraryRow{margin:0 0 14px}
+#libraryHint{font-size:12px;line-height:1.5}
 #tja,.upload input{overflow:hidden;text-overflow:ellipsis}
 input[type=file]{display:block;margin:10px auto 0;width:100%;font-size:13px}
 input::file-selector-button{padding:7px 12px;background:var(--navy);color:white;border:0;border-radius:8px;cursor:pointer}

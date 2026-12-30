@@ -1,6 +1,7 @@
 {
   "admin_only": {"description":"仅 AstrBot 管理员可用","type":"bool","default":true,"hint":"默认限制本插件的所有聊天指令（含帮助、查询、随机、演奏及旧别名）。关闭后普通用户也可调用。独立页面沿用 AstrBot 管理面板的访问控制。"},
   "renderer": {"description":"演奏界面","type":"string","options":["OurTaikoPlay 轻量","内置舞台","OurTaikoPlay 录制"],"default":"OurTaikoPlay 轻量","hint":"轻量主题直接合成 MP4，无需游戏、显卡或桌面。旧版 OurTaikoPlay 设置自动按轻量处理。仅选择录制时才会调用 Unity。"},
+  "background": {"description":"轻量背景主题","type":"string","options":["默认","空白"],"default":"默认","hint":"空白主题使用纯白底，隐藏舞台、伴舞和结算背景，保留鼓手、谱面、判定和成绩。可在演奏面板或用 主题=空白 单次切换。"},
   "full_result": {"description":"轻量结算按原速播放","type":"bool","default":false,"hint":"开启后按单人结算时序逐格蓄魂、显示判定与得分、评级及皇冠，最后保留至少 2 秒。关闭时压缩为 4 秒。只影响 OurTaikoPlay 轻量模式。"},
   "theme_dir": {"description":"轻量主题素材目录","type":"string","default":"","hint":"留空时优先读取本插件数据目录下的 Taiko-Local 文件夹，找不到时使用随包主题。也可填写包含 Icons、Actors 或 Sounds 的主题目录或 OurTaikoPlay 工程的绝对路径。手动指定的目录优先。"},
   "tja_assets_dir": {"description":"TJA 演奏素材目录","type":"string","default":"auto","hint":"auto 自动读取同级 astrbot_plugin_tja_generator 插件内的音符、难度图标、字体和咚咔音效，未安装则保持现有主题。也可指定该插件或其 assets 的绝对路径。留空关闭。只影响轻量演奏，舞台和角色沿用原设置。"},
@@ -13,6 +14,7 @@
   "balloon": {"description":"固定气球秒速","type":"float","default":30.0,"hint":"关闭「秒速随段位」后生效。每秒 0 至 60 击，击破后自动停手。"},
   "seed": {"description":"演奏随机种子","type":"int","default":411,"hint":"使用同一种子比较不同段位。"},
   "game_audio": {"description":"自动匹配 OurTaikoPlay 原曲缓存","type":"bool","default":true,"hint":"按所选云端曲目的大小和 SHA-256 校验已缓存的原曲。macOS 可自动定位游玩版缓存。上传的配乐优先。"},
-  "audio_dir": {"description":"已授权的配乐库","type":"string","default":"","hint":"填写已挂载的云盘曲库、ESE 或 OurTaikoPlay 的 cache/fanmade 绝对路径。留空时在插件数据目录下的 audio 中校验云端曲目的原曲。本地曲目另放在 songs 中，例如 L1.tja 和 L1.ogg。"},
+  "audio_dir": {"description":"优先匹配的本地曲库","type":"string","default":"","hint":"可填写 ESE、已挂载的云盘曲库或 OurTaikoPlay 的 cache/fanmade 绝对路径。也会检查插件数据目录下的 audio 和 songs。本地谱包按 L1.tja 与 L1.ogg 配对。"},
+  "ourtaiko_audio_dir": {"description":"OurTaikoPlay 授权曲库挂载目录","type":"string","default":"","hint":"选填。未匹配本地原曲时，通过 OurTaiko 资源清单核对歌曲，只从此只读挂载目录的 objects/前两位/完整哈希 或 完整哈希.ogg 等文件读取配乐。填容器内绝对路径，留空关闭回退。"},
   "fps": {"description":"视频帧率","type":"string","options":["20","30","60"],"default":"30","hint":"配置较低的服务器可选 20 帧，常用 30 帧。60 帧更流畅，耗时更长。原版录制仅支持 30 和 60 帧。"}
 }

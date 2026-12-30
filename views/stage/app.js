@@ -17,6 +17,35 @@ const parts = new Map(), filters = new Map();
 let light = false, sound = "合成鼓声";
 let lookReady = false, lookBusy = false, edited = false;
 let musicQuery = 0, musicState = "", musicTimer;
+const localAudio = new Map();
+let matchedFile = null;
+function connectLibrary() {
+  localAudio.clear();
+  let count = 0;
+  for (const file of $("libraryFolder").files) {
+    if (!/\.(ogg|opus|mp3|wav|flac|m4a|aac)$/i.test(file.name) ||
+        file.size <= 0 || file.size > 64 * 1024 ** 2 || /(^|\/)\./.test(file.webkitRelativePath)) continue;
+    if (!localAudio.has(file.size)) localAudio.set(file.size, []);
+    localAudio.get(file.size).push(file);
+    count++;
+  }
+  $("connectLibrary").textContent = count ? "断开曲库" : "选择本机曲库";
+  $("libraryHint").textContent = count ? `本机曲库 · ${count} 首。生成时只上传匹配的单曲。` :
+    $("libraryFolder").files.length ? "目录里没有支持的音频，请重新选择。" : "可选择本机 ESE 目录。生成时只上传匹配的单曲。";
+  $("libraryFolder").value = "";
+  matchMusic();
+}
+async function matchLocal(reference, seq) {
+  for (const file of localAudio.get(reference.size) || []) {
+    if (seq !== musicQuery) return;
+    let bytes;
+    try { bytes = await file.arrayBuffer(); }
+    catch { continue; } // A file may have moved since the directory was selected.
+    const digest = await crypto.subtle.digest("SHA-256", bytes);
+    const sha = Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    if (sha === reference.sha256) return file;
+  }
+}
 function showMusic(state, title = "", info = "") {
   musicState = state;
   $("music").hidden = !state;
@@ -30,20 +59,38 @@ function showMusic(state, title = "", info = "") {
 function matchMusic(refresh = false) {
   clearTimeout(musicTimer);
   const seq = ++musicQuery;
+  matchedFile = null;
   const code = selected?.code;
   if (!ready || !code || code === "示例" || mode === "import" || $("audio").files.length) {
     return showMusic("");
   }
-  showMusic("pending", "正在匹配原曲…", code.startsWith("L") ? "正在核对本地谱包" : "按云端曲目信息核对游戏缓存与已连接曲库");
+  showMusic("pending", "正在匹配原曲…", code.startsWith("L") ? "正在核对本地谱包" : "优先核对本地曲库与游戏缓存");
   musicTimer = setTimeout(async () => {
     try {
-      const result = await withTimeout(bridge.apiGet("accompaniment", { code, refresh: refresh ? 1 : 0 }), "曲库响应超时");
+      const lookup = local => withTimeout(bridge.apiGet("accompaniment", {
+        code, refresh: refresh ? 1 : 0, local_library: local ? 1 : 0
+      }), "曲库响应超时");
+      let result = await lookup(localAudio.size);
+      if (seq !== musicQuery) return;
+      if (result.code !== code) throw new Error("曲目已更新");
+      if (!result.available && result.reference) {
+        const file = await matchLocal(result.reference, seq);
+        if (seq !== musicQuery) return;
+        if (file) {
+          matchedFile = file;
+          return showMusic("found", "已匹配原曲", "本机曲库 · " + file.name);
+        }
+        if (result.shared) {
+          showMusic("pending", "正在核对 OurTaikoPlay 授权库…");
+          result = await lookup(false);
+        }
+      }
       if (seq !== musicQuery) return;
       if (result.code !== code) throw new Error("曲目已更新");
       if (result.available) {
         showMusic("found", "已匹配原曲", [result.source, selected.subtitle || selected.title].join(" · "));
       } else {
-        showMusic("missing", "未找到匹配的原曲", "可上传音频，或直接生成纯鼓声版。");
+        showMusic("missing", "未找到匹配的原曲", "可上传有权使用的配乐，或直接生成纯鼓声版。");
       }
     } catch (e) {
       if (seq === musicQuery) showMusic("error", "原曲核对失败", "请重新匹配或上传音频。");
@@ -64,6 +111,7 @@ function updateControls() {
   const local = mode === "import";
   $("catalog").hidden = local;
   $("local").hidden = !local;
+  $("libraryRow").hidden = local || selected?.code === "示例" || selected?.code.startsWith("L");
   $("cloud").setAttribute("aria-pressed", String(!local));
   $("import").setAttribute("aria-pressed", String(local));
   const file = $("tja").files[0];
@@ -142,7 +190,10 @@ function resetPreview() {
 async function upload(file) {
   const saved = uploads.get(file);
   if (saved && saved.expires > Date.now()) return saved.token;
-  const response = await bridge.upload("upload", file);
+  // Keep the original File as the cache key. Send neither its directory nor its name.
+  const outgoing = file === matchedFile ?
+    new File([file], "matched" + file.name.slice(file.name.lastIndexOf(".")), {type: file.type}) : file;
+  const response = await bridge.upload("upload", outgoing);
   uploads.set(file, { token: response.token, expires: Date.now() + 25*60000 });
   return response.token;
 }
@@ -151,10 +202,11 @@ async function run(e) {
   if (running || !ready || lookBusy || musicState === "pending" || (mode === "cloud" && !selected)) return;
   notice();
   const payload = { song: mode === "cloud" ? selected.code : "", files: [], credit: $("credit").value.trim() };
+  if (light) payload.background = $("background").value;
   if (musicState === "found") payload.require_music = true;
   if (lookReady) payload.appearance = readLook();
   for (const k of ["level","roll","balloon","seed","side","route","course"]) payload[k] = $(k).value;
-  const files = [mode === "import" && $("tja").files[0], $("audio").files[0]].filter(Boolean);
+  const files = [mode === "import" && $("tja").files[0], $("audio").files[0] || matchedFile].filter(Boolean);
   running = true;
   cancelPendingFit();
   job = "";
@@ -253,7 +305,7 @@ function scheduleFit(delay = 350) {
   const look = readLook();
   // The lightweight preview includes the actual nameplate and AI level.
   const pieces = Object.entries(look.parts).filter(([key]) => key !== "plate");
-  const body = light ? { appearance: look, level: $("level").value || $("range").value } : look;
+  const body = light ? { appearance: look, level: $("level").value || $("range").value, background: $("background").value } : look;
   const key = JSON.stringify([catalogId, light ? body : [look.colors, pieces]]);
   wantedFit = key;
   if (fittings.has(key)) return showFit(fittings.get(key));
@@ -562,6 +614,12 @@ $("level").oninput = $("followLevel").onchange = updateLevel;
 $("range").oninput = $("rank").onchange = e => { $("level").value = e.target.value; updateLevel(); };
 $("roll").oninput = $("balloon").oninput = () => { $("followLevel").checked = false; };
 $("matchAgain").onclick = () => matchMusic(true);
+$("libraryFolder").onchange = connectLibrary;
+$("connectLibrary").onclick = () => localAudio.size ? connectLibrary() : $("libraryFolder").click();
+if (!crypto.subtle || !("webkitdirectory" in $("libraryFolder"))) {
+  $("connectLibrary").hidden = true;
+  $("libraryHint").textContent = "本机曲库需要支持目录选择的浏览器和 HTTPS 或 localhost。也可手动选择单曲。";
+}
 $("tja").onchange = $("audio").onchange = () => { $("credit").value = ""; matchMusic(); };
 $("clear").onclick = () => { $("audio").value = ""; $("audio").onchange(); };
 $("settings").onsubmit = run;
@@ -598,7 +656,14 @@ try {
   if (light && typeof defaults.full_result === "boolean") {
     details.push(defaults.full_result ? "原速结算" : "4 秒结算");
   }
-  $("meta").textContent = details.filter(Boolean).join("   /   ");
+  const updateMeta = () => {
+    const selected = light && $("background").value === "空白" ? "空白背景" : "";
+    $("meta").textContent = [...details, selected].filter(Boolean).join("   /   ");
+  };
+  $("backgroundRow").hidden = !light;
+  $("background").value = defaults.background || "默认";
+  $("background").onchange = () => { updateMeta(); scheduleFit(0); };
+  updateMeta();
   ready = !defaults.renderer_error;
   $("panels").hidden = classic;
   if (light) {
