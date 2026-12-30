@@ -1,5 +1,6 @@
 {
   "admin_only": {"description":"仅 AstrBot 管理员可用","type":"bool","default":true,"hint":"默认限制本插件的所有聊天指令（含帮助、查询、随机、演奏及旧别名）。关闭后普通用户也可调用。独立页面沿用 AstrBot 管理面板的访问控制。"},
+  "play_start_message": {"description":"开始生成提示语","type":"text","default":"已开始准备太鼓演奏，完成后会发送视频和成绩。","hint":"聊天演奏任务开始时发送一次，支持多行文字。留空可关闭这条提示，视频和成绩仍会正常发送。"},
   "renderer": {"description":"演奏界面","type":"string","options":["OurTaikoPlay 轻量","内置舞台","OurTaikoPlay 录制"],"default":"OurTaikoPlay 轻量","hint":"轻量主题直接合成 MP4，无需游戏、显卡或桌面。旧版 OurTaikoPlay 设置自动按轻量处理。仅选择录制时才会调用 Unity。"},
   "background": {"description":"轻量背景主题","type":"string","options":["默认","空白"],"default":"默认","hint":"空白主题在演奏和结算时隐藏鼓手、伴舞和舞台，白底保留鼓面、谱面、判定和成绩。可在演奏面板或用 主题=空白 单次切换。"},
   "show_timing_ms": {"description":"显示击打时差（ms）","type":"bool","default":false,"hint":"在良、可判定旁显示击打时差。负数表示提前，正数表示偏晚。适用于轻量模式和新版录制程序，不影响判定和计分。"},

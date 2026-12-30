@@ -1,4 +1,3 @@
-import asyncio
 import json
 import os
 import time
@@ -52,6 +51,9 @@ async def test_plugin_and_quoted_tja(
     assert config["level"] == 8 and config["balloon"] == 30
 
     assert config["admin_only"] is True
+    assert (
+        config["play_start_message"] == "已开始准备太鼓演奏，完成后会发送视频和成绩。"
+    )
     assert config["show_timing_ms"] is False
     assert config["use_rp_awards"] is True
     assert config["renderer"] == "OurTaikoPlay 轻量"
@@ -109,6 +111,7 @@ async def test_plugin_and_quoted_tja(
         ]
         await scheduler._process_stages(event)
         assert len(replies) == 2
+        assert replies[0] == config["play_start_message"]
         assert "全良" in replies[-1] and "纯鼓声" in replies[-1], replies
         assert replies[-1].count("生成用时") == 1
         assert description in replies[-1]
@@ -124,50 +127,67 @@ async def test_plugin_and_quoted_tja(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("message", ["收到！\n正在准备演奏。", "", "  \n  "])
+async def test_play_start_message(tmp_path, monkeypatch, message):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    pytest.importorskip("astrbot")
+    from astrbot.api import AstrBotConfig
+
+    from .. import main, service
+
+    schema = json.loads((Path(main.__file__).parent / "_conf_schema.json").read_text())
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"renderer": "内置舞台", "play_start_message": message}))
+    plugin = object.__new__(main.TaikoAI)
+    plugin.studio = service.Studio(tmp_path, AstrBotConfig(str(path), schema=schema))
+    monkeypatch.setattr(service, "ffmpeg", lambda *_: "ffmpeg")
+    monkeypatch.setattr(service, "render", lambda take, path, *a, **kw: path.touch())
+    event = SimpleNamespace(get_messages=list, plain_result=str, send=AsyncMock())
+    try:
+        replies = [reply async for reply in plugin._play(event, "/aiplay 示例")]
+        assert replies[:-1] == ([message] if message.strip() else [])
+        event.send.assert_awaited_once()
+        assert replies[-1].count("生成用时") == 1
+    finally:
+        await plugin.terminate()
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("cancel", [False, True])
-async def test_long_play_reminder_and_send_time(tmp_path, monkeypatch, cancel):
+async def test_long_play_reports_time_only_on_completion(tmp_path, monkeypatch, cancel):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     pytest.importorskip("astrbot")
     from .. import main, service
 
     plugin = object.__new__(main.TaikoAI)
     plugin.studio = service.Studio(tmp_path, {"renderer": "内置舞台"})
-    release = asyncio.Event()
-
-    async def prepare_theme(background=None):
-        await release.wait()
 
     async def send_video(_):
         nonlocal now
         now += 15
 
-    monkeypatch.setattr(plugin.studio, "theme", prepare_theme)
+    monkeypatch.setattr(service, "ffmpeg", lambda *_: "ffmpeg")
     monkeypatch.setattr(service, "render", lambda take, path, *a, **kw: path.touch())
     event = SimpleNamespace(get_messages=list, plain_result=str, send=send_video)
     replies = plugin._play(event, "/aiplay 示例")
     try:
-        assert "已开始" in await anext(replies)
+        assert await anext(replies) == main.DEFAULT_PLAY_START_MESSAGE
         job = plugin.studio.active
-        now = job.started_at + 60
+        now = job.started_at + 123.4
         monkeypatch.setattr(
             service, "time", SimpleNamespace(monotonic=lambda: now, time=time.time)
         )
+        job.update(42)
         if cancel:
             job.stop.set()
-            release.set()
             assert [message async for message in replies] == ["演奏已取消。"]
             return
-        job.update(42)
-        reminder = await asyncio.wait_for(anext(replies), timeout=2)
-        assert "已用时 1 分钟" in reminder and "42%" in reminder
-        now += 63.4
-        release.set()
         [report] = [message async for message in replies]
+        assert report.count("生成用时") == 1
         assert report.endswith("生成用时 2 分 3.4 秒")
         assert job.elapsed == pytest.approx(123.4)
         assert now - job.started_at == pytest.approx(138.4)
     finally:
-        release.set()
         await plugin.terminate()
 
 
