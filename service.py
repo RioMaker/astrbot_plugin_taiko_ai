@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from .appearance import current, normalize, plain
+from .appearance import cache_root, current, normalize, plain
 from .chart import Problem, parse
 from .cloud_looks import DressingRoom
 from .fitting import FittingRoom
@@ -123,6 +123,17 @@ class Studio:
             raise Problem("找不到演奏任务，可能已过期。")
         return job
 
+    async def soundtrack(self, song, player, *, refresh=False):
+        # Explicit music mounts are independent of the optional costume path.
+        game_cache = None
+        if self.config.get("game_audio", True) and player:
+            game_cache = cache_root({}, player)
+        audio = await self.library.soundtrack(song, game_cache, refresh=refresh)
+        source = ""
+        if audio:
+            source = "OurTaikoPlay 缓存" if audio.name == song.sha else "已连接曲库"
+        return audio, source
+
     def start(self, owner, args, attachments=()):
         if self.active:
             raise Problem("当前有演奏正在生成，请稍后再试。")
@@ -168,6 +179,7 @@ class Studio:
                 attachments,
                 credit,
                 look,
+                args.get("require_music") is True,
             )
         )
         return token, job
@@ -185,6 +197,7 @@ class Studio:
         attachments,
         credit,
         look,
+        require_music,
     ):
         try:
             with TemporaryDirectory(dir=self.folder, prefix="record-") as tmp:
@@ -202,6 +215,7 @@ class Studio:
                     files.append(await get_attachment(component, folder, i))
                 data, audio = await asyncio.to_thread(prepare, files, folder)
                 matched = False
+                audio_source = ""
                 source = "导入谱面"
                 if data is not None:
                     if title:
@@ -215,14 +229,26 @@ class Studio:
                     job.phase = f"正在获取 {song.title}"
                     data = await self.library.chart(song)
                     if not audio:
-                        job.phase = "正在匹配本地配乐"
-                        audio = await asyncio.to_thread(self.library.audio, song)
+                        job.phase = "正在核对云端曲目对应的原曲"
+                        audio, audio_source = await self.soundtrack(song, player)
                         matched = bool(audio)
+                        if matched and not credit:
+                            credit = " · ".join(
+                                filter(None, (song.subtitle, song.title))
+                            )
+                if require_music and not audio:
+                    raise Problem("原曲已不可用，请检查已连接曲库或上传配乐。")
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
                 chart = await asyncio.to_thread(parse, data, course, route, side)
                 take = await asyncio.to_thread(perform, chart, profile)
-                mode = "本地匹配配乐" if matched else "上传配乐" if audio else "纯鼓声"
+                mode = (
+                    f"原曲（{audio_source}）"
+                    if matched
+                    else "上传配乐"
+                    if audio
+                    else "纯鼓声"
+                )
                 engine = "OurTaikoPlay 原版音效" if player else "内置舞台"
                 job.phase = f"{chart.title} · {engine} · {mode} · 正在生成视频"
                 await asyncio.to_thread(

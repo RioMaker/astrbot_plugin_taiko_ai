@@ -106,6 +106,7 @@ class TaikoAI(Star):
             ("defaults", "GET", "读取默认演奏参数"),
             ("appearance_preview", "POST", "预览当前小咚装扮"),
             ("search", "GET", "查询 OurTaiko 曲库"),
+            ("accompaniment", "GET", "核对选中曲目的原曲"),
             ("upload", "POST", "临时上传谱面或配乐"),
             ("play", "POST", "生成演奏视频"),
             ("status", "GET", "查看演奏进度与成绩"),
@@ -316,6 +317,19 @@ class TaikoAI(Star):
                 "songs": [s.public() for s in matches[offset : offset + 8]],
                 "stale": self.studio.library.stale,
             }
+        )
+
+    @page_api
+    async def accompaniment(self):
+        studio = self.studio
+        song = await studio.library.choose(request.query.get("code", ""))
+        player = player_path(studio.config, studio.root)
+        audio, source = await studio.soundtrack(
+            song, player, refresh=request.query.get("refresh") == "1"
+        )
+        return json_response(
+            {"code": song.code, "available": bool(audio), "source": source},
+            headers={"Cache-Control": "no-store"},
         )
 
     @page_api

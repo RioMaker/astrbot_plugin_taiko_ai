@@ -1,4 +1,4 @@
-"""Guest song search, content-verified TJA files and opt-in local accompaniment."""
+"""Guest song search, verified charts and on-demand access to connected music libraries."""
 
 from __future__ import annotations
 
@@ -31,6 +31,39 @@ AUDIO = {
 MAX_AUDIO = 64 * 1024**2
 TTL = 6 * 3600
 CHART_CACHE = 16 << 20
+
+
+def audio_format(path: Path):
+    """The game's content-addressed OGG and MP3 files have no extension."""
+    ext = path.suffix.lower()
+    if ext in AUDIO:
+        return AUDIO[ext]
+    if re.fullmatch("[0-9a-f]{64}", path.name):
+        with path.open("rb") as stream:
+            magic = stream.read(4)
+        if magic == b"OggS":
+            return "ogg"
+        if magic.startswith(b"ID3") or (
+            len(magic) >= 2 and magic[0] == 255 and magic[1] & 224 == 224
+        ):
+            return "mp3"
+    return None
+
+
+def exact_file(root, path, song):
+    # Only read the selected song. A mount may recall a file on first open.
+    try:
+        if (
+            path.is_symlink()
+            or not path.is_file()
+            or path.stat().st_size != song.size
+            or not path.resolve().is_relative_to(root.resolve())
+        ):
+            return False
+        with path.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest() == song.sha
+    except (OSError, RuntimeError):
+        return False
 
 
 def key(text):
@@ -166,6 +199,13 @@ def resource(song, data):
         or not 0 < size <= MAX_TJA
     ):
         raise Problem("云端谱面清单异常，已停止读取。")
+    audio = obj["resources"].get("audio") or {}
+    if (
+        song.sha
+        and ("sha256" in audio or "size" in audio)
+        and (audio.get("sha256") != song.sha or audio.get("size") != song.size)
+    ):
+        raise Problem("云端曲目与资源清单版本不一致，请更新曲库后重试。")
     return sha, size, path
 
 
@@ -207,6 +247,7 @@ class Library:
         self.lock = asyncio.Lock()
         self.index = {}
         self.index_until = 0
+        self.audio_lock = asyncio.Lock()
 
     async def catalog(self):
         async with self.lock:
@@ -327,42 +368,48 @@ class Library:
         except REMOTE_ERRORS as exc:
             raise Problem("未能取得云端谱面，请稍后重试或导入 TJA。") from exc
 
-    def audio(self, song):
-        """Only use an exact audio match in the operator's library. Never read WAVE as a path."""
+    async def soundtrack(self, song, game_cache=None, *, refresh=False):
+        # The panel and the render worker share a single metadata index.
+        async with self.audio_lock:
+            if refresh:
+                self.index_until = 0
+            return await asyncio.to_thread(self.audio, song, game_cache)
+
+    def audio(self, song, game_cache=None):
+        """Use the cloud recording's identity, never a title, WAVE or URL as a path."""
         if not (
             0 < song.size <= MAX_AUDIO
+            and isinstance(song.sha, str)
             and re.fullmatch("[0-9a-f]{64}", song.sha)
-            and self.music.is_absolute()
-            and self.music.is_dir()
         ):
             return None
+        for base in (game_cache, self.music):
+            if not base or not base.is_absolute():
+                continue
+            obj = base / "objects" / song.sha[:2] / song.sha
+            if exact_file(base, obj, song):
+                try:
+                    if audio_format(obj):
+                        return obj
+                except OSError:
+                    continue
+        if not self.music.is_absolute() or not self.music.is_dir():
+            return None
         if time.monotonic() >= self.index_until:
-            self.index = {}
+            index = {}
             for root, dirs, names in os.walk(self.music, followlinks=False):
                 dirs[:] = [d for d in dirs if not d.startswith(".")]
                 for name in names:
                     file = Path(root) / name
-                    if (
-                        file.suffix.lower() in AUDIO
-                        and not file.is_symlink()
-                        and file.is_file()
-                    ):
-                        try:
-                            self.index.setdefault(file.stat().st_size, []).append(file)
-                        except OSError:
-                            pass
+                    if file.suffix.lower() not in AUDIO or file.is_symlink():
+                        continue
+                    try:
+                        index.setdefault(file.stat().st_size, []).append(file)
+                    except OSError:
+                        pass
+            self.index = index
             self.index_until = time.monotonic() + 300
-        for p in self.index.get(song.size, []):
-            try:
-                if (
-                    p.is_symlink()
-                    or not p.resolve().is_relative_to(self.music.resolve())
-                    or p.stat().st_size != song.size
-                ):
-                    continue
-                with p.open("rb") as f:
-                    if hashlib.file_digest(f, "sha256").hexdigest() == song.sha:
-                        return p
-            except OSError:
-                continue
+        for path in self.index.get(song.size, []):
+            if exact_file(self.music, path, song):
+                return path
         return None

@@ -17,13 +17,15 @@ import numpy as np
 
 from .chart import Problem
 from .credits import audio_tags, stamp
-from .library import AUDIO, MAX_AUDIO
+from .library import MAX_AUDIO, audio_format
 from .ourtaiko import HEIGHT, WIDTH, capture
 from .performance import Take
 from .stage import H, Stage, W
 
 RATE = 44100
 LIMIT = 48 * 1024**2
+MAX_DURATION = 730
+RESULT_SECONDS = 4
 
 
 def ffmpeg():
@@ -53,8 +55,11 @@ def sound(blue, large):
 
 
 def decode_audio(source: Path, dest: Path, duration, delay=0):
-    fmt = AUDIO.get(source.suffix.lower())
-    if not fmt or not source.is_file() or not 0 < source.stat().st_size <= MAX_AUDIO:
+    if (
+        not source.is_file()
+        or not 0 < source.stat().st_size <= MAX_AUDIO
+        or not (fmt := audio_format(source))
+    ):
         raise Problem("请选择有效配乐，文件最大 64 MiB。")
     # Force an audio demuxer and an isolated input. A renamed playlist must not be followed.
     local = dest.with_name("decode" + source.suffix.lower())
@@ -134,20 +139,31 @@ def synthesized_strikes(take, lead):
     return strikes
 
 
-def mix(take, lead, duration, source, folder, *, native=False):
+def mix(take, lead, duration, source, folder, *, native=False, complete_fps=None):
     # Delay the decoded stream by an exact sample count, then mix in that
     # same file. No second full-length WAV is needed while encoding.
     path = folder / "mix.pcm"
     tags = ""
+    total = round(duration * RATE)
     start = round((lead + take.chart.offset) * RATE)
     if source:
         if start >= (lead + take.chart.duration) * RATE:
             raise Problem("OFFSET 超过谱面时长，配乐与谱面没有重叠。")
-        tags = decode_audio(source, path, duration, start)
-        if path.stat().st_size // 4 <= round(lead * RATE):
+        tags = decode_audio(
+            source, path, MAX_DURATION if complete_fps else duration, start
+        )
+        samples = path.stat().st_size // 4
+        if samples <= round(lead * RATE):
             raise Problem("配乐在第一小节前已经结束，请检查 OFFSET。")
+        if complete_fps:
+            # A chart can end before the recording does. Preserve every sample
+            # in a verified track, then switch scenes on a video frame boundary.
+            frame = RATE // complete_fps
+            music_end = math.ceil((samples + RATE // 4) / frame) * frame
+            total = max(total, music_end + RESULT_SECONDS * RATE)
+            if total > MAX_DURATION * RATE:
+                raise Problem("原曲与谱面合成后超出视频时长限制。")
     strikes = [] if native else synthesized_strikes(take, lead)
-    total = round(duration * RATE)
     stop = round((lead + take.chart.duration + 1) * RATE)
     with path.open("a+b") as file:
         file.truncate(total * 4)
@@ -159,7 +175,9 @@ def mix(take, lead, duration, source, folder, *, native=False):
         for lo in range(0, total, RATE):
             hi = min(total, lo + RATE)
             buf = np.zeros((hi - lo, 2), dtype=np.float32)
-            if source and lo < stop:
+            if source and complete_fps:
+                buf[:] = pcm[lo:hi] * (0.69 / 32768)
+            elif source and lo < stop:
                 fade = np.clip((stop - np.arange(lo, hi)) / (RATE * 0.45), 0, 1)
                 buf[:] = pcm[lo:hi] * (0.69 / 32768) * fade[:, None]
             while (
@@ -194,7 +212,8 @@ def write_effects(stream, track, block, has_music):
     if len(music) != len(effects):
         raise Problem("配乐和游戏音效长度不一致。")
     # Preserve normal levels, compress only peaks that would clip.
-    total = effects.astype(np.float32) + music
+    # Keep the accompaniment intelligible during dense rolls and combo calls.
+    total = effects.astype(np.float32) * 0.72 + music
     peak = np.abs(total)
     loud = peak > 28000
     total[loud] = np.sign(total[loud]) * (
@@ -259,24 +278,41 @@ def render(
     credit="",
     matched=False,
     native_sound=True,
+    size_limit=LIMIT,
 ):
+    # Chat and the dashboard use LIMIT. A direct local export can choose a
+    # larger bit budget without increasing the bot's upload or cache limits.
+    if not LIMIT <= size_limit <= 128 << 20:
+        raise Problem("请将本机导出上限设为 48 至 128 MiB。")
     if fps not in (30, 60):
         raise Problem("帧率仅支持 30 或 60。")
     chart = take.chart
     lead = max(1.5 - min(0, chart.notes[0].time), -chart.offset if audio else 0)
     play_frames = math.ceil((lead + chart.duration + 0.65) * fps)
-    frames = play_frames + 4 * fps
+    frames = play_frames + RESULT_SECONDS * fps
     stage = None if player else Stage(take)
     size = (WIDTH, HEIGHT) if player else (W, H)
     duration = frames / fps
-    if duration > 730:
+    if duration > MAX_DURATION:
         raise Problem("视频时长超限，请检查 OFFSET 和延迟。")
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent, prefix="record-") as tmp:
         folder = Path(tmp)
         native = bool(player and native_sound)
-        track, tags = mix(take, lead, duration, audio, folder, native=native)
+        track, tags = mix(
+            take,
+            lead,
+            duration,
+            audio,
+            folder,
+            native=native,
+            complete_fps=fps if matched else None,
+        )
         block = bytearray(4 * RATE // fps)
+        if matched and audio:
+            frames = track.stat().st_size // len(block)
+            play_frames = frames - RESULT_SECONDS * fps
+            duration = frames / fps
         music = ""
         if audio:
             music = credit or tags or ("本地曲库" if matched else "用户上传")
@@ -303,7 +339,9 @@ def render(
             ":eof_action=repeat[out]"
         )
         video = folder / "visual.mp4"
-        cap = min(4400 if player else 2700, int(365000 / duration) - 140)
+        cap = min(
+            4400 if player else 2700, int(365000 * size_limit / LIMIT / duration) - 140
+        )
         cmd = [
             ffmpeg(),
             "-nostdin",
@@ -330,7 +368,7 @@ def render(
             "-threads",
             "3",
             "-preset",
-            "fast",
+            "medium" if duration > 90 else "fast",
             "-crf",
             "21",
             "-maxrate",
@@ -412,7 +450,7 @@ def render(
             mux(video, track, comment, completed)
         except (OSError, subprocess.SubprocessError) as exc:
             raise Problem("视频编码失败，请检查 FFmpeg 和剩余空间。") from exc
-        if not 0 < completed.stat().st_size <= LIMIT:
-            raise Problem("视频超过 48 MiB，请选择较短的谱面。")
+        if not 0 < completed.stat().st_size <= size_limit:
+            raise Problem(f"视频超过 {size_limit >> 20} MiB，请选择较短的谱面。")
         completed.replace(output)
     return duration

@@ -183,6 +183,49 @@ def test_native_mixer_handles_negative_and_positive_peaks():
     assert music.tell() == 8
     result = np.frombuffer(music.getvalue(), dtype="<i2")
     assert 28000 < result[0] < 32767 and -32767 < result[1] < -28000
-    assert list(result[2:]) == [1200, -600, 10, 20]
+    assert list(result[2:]) == [864, -320, 10, 20]
     with pytest.raises(Problem, match="长度不一致"):
         write_effects(Channel(), music, block, True)
+
+
+@pytest.mark.parametrize("fps", [30, 60])
+def test_verified_track_keeps_tail_before_results(tmp_path, fps):
+    from ..media import RESULT_SECONDS
+
+    # A pulse in the original recording lies well beyond the last chart note.
+    pulse = tmp_path / "tail.wav"
+    data = np.zeros(5 * RATE + 143, dtype="<i2")
+    data[-500:-200] = 16500
+    with wave.open(str(pulse), "wb") as f:
+        f.setparams((1, 2, RATE, 0, "NONE", ""))
+        f.writeframes(data.tobytes())
+    take = perform(parse(b"OFFSET:-1.5\nBPM:240\n#START\n1,\n#END"), Profile(0))
+    path, _ = mix(take, 1.5, 7.2, pulse, tmp_path, native=True, complete_fps=fps)
+    pcm = np.fromfile(path, "<i2").reshape(-1, 2)
+    assert len(pcm) % (RATE // fps) == 0
+    assert (
+        RESULT_SECONDS + 0.25
+        <= (len(pcm) - len(data)) / RATE
+        < RESULT_SECONDS + 0.25 + 1 / fps
+    )
+    assert np.flatnonzero(pcm[:, 0])[-1] == len(data) - 201
+    assert not np.any(pcm[-RESULT_SECONDS * RATE :])
+
+
+@pytest.mark.parametrize(
+    ("codec", "ext"), [("libvorbis", "ogg"), ("libmp3lame", "mp3")]
+)
+def test_decode_player_object_without_extension(tmp_path, codec, ext):
+    import hashlib
+
+    source = tmp_path / "click.wav"
+    make_wave(source)
+    named = tmp_path / ("click." + ext)
+    subprocess.run(
+        [ffmpeg(), "-v", "error", "-i", str(source), "-c:a", codec, str(named)],
+        check=True,
+    )
+    path = named.rename(tmp_path / hashlib.sha256(named.read_bytes()).hexdigest())
+    out = tmp_path / "out.pcm"
+    decode_audio(path, out, 2)
+    assert np.max(np.fromfile(out, "<i2")) > 1000 and path.exists()

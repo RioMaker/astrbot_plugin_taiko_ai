@@ -69,7 +69,11 @@
               <label>黄条秒速<input type="number" id="roll" value="25" min="0" max="60" step=".1" required></label>
               <label>气球秒速<input type="number" id="balloon" value="30" min="0" max="60" step=".1" required></label>
             </div>
-            <div class="row upload"><label for="audio">配乐文件（可选）</label><button type="button" id="clear" hidden>移除配乐</button></div>
+            <div id="music" class="row" hidden>
+              <div role="status"><b id="musicState"></b><small id="musicSource"></small></div>
+              <button id="matchAgain" type="button" hidden>重新匹配</button>
+            </div>
+            <div class="row upload"><label id="audioLabel" for="audio">配乐文件（可选）</label><button type="button" id="clear" hidden>移除配乐</button></div>
             <input id="audio" type="file" accept=".ogg,.opus,.wav,.mp3,.m4a,.flac,.aac">
             <div class="row credit">
               <label for="credit">配乐署名</label>
@@ -81,7 +85,7 @@
               <div class="line"><label for="route">谱面分支</label><select id="route"><option value="auto">跟随段位</option><option value="N">普通</option><option value="E">玄人</option><option value="M">达人</option></select></div>
               <div class="line"><label for="seed">随机种子</label><input id="seed" type="number" min="0" max="2147483647" value="411" required></div>
             </details>
-            <small id="sound">自动匹配本地配乐，未匹配时仅保留鼓声。</small>
+            <small id="sound">选曲后自动核对原曲，也可上传配乐。</small>
           </div>
           <div id="look" hidden>
             <div id="fitting" class="fitting">

@@ -14,6 +14,40 @@ const colors = ["drum", "face", "rim"];
 const initialLook = {name: "", title: "TaikoLab", parts: {}, colors: palettes["1P"]};
 const parts = new Map(), filters = new Map();
 let lookReady = false, lookBusy = false, edited = false;
+let musicQuery = 0, musicState = "", musicTimer;
+function showMusic(state, title = "", info = "") {
+  musicState = state;
+  $("music").hidden = !state;
+  $("music").dataset.state = state;
+  $("musicState").textContent = title;
+  $("musicSource").textContent = info;
+  $("matchAgain").hidden = state !== "missing" && state !== "error";
+  $("audioLabel").textContent = state === "found" ? "替换原曲（可选）" : "配乐文件（可选）";
+  updateControls();
+}
+function matchMusic(refresh = false) {
+  clearTimeout(musicTimer);
+  const seq = ++musicQuery;
+  const code = selected?.code;
+  if (!ready || !code || code === "示例" || mode === "import" || $("audio").files.length) {
+    return showMusic("");
+  }
+  showMusic("pending", "正在匹配原曲…", "按云端曲目信息核对游戏缓存与已连接曲库");
+  musicTimer = setTimeout(async () => {
+    try {
+      const result = await withTimeout(bridge.apiGet("accompaniment", { code, refresh: refresh ? 1 : 0 }), "曲库响应超时");
+      if (seq !== musicQuery) return;
+      if (result.code !== code) throw new Error("曲目已更新");
+      if (result.available) {
+        showMusic("found", "已匹配原曲", [result.source, selected.subtitle || selected.title].join(" · "));
+      } else {
+        showMusic("missing", "未找到匹配的原曲", "可上传音频，或直接生成纯鼓声版。");
+      }
+    } catch (e) {
+      if (seq === musicQuery) showMusic("error", "原曲核对失败", "请重新匹配或上传音频。");
+    }
+  }, 180);
+}
 
 function notice(msg = "") {
   $("notice").hidden = !msg;
@@ -34,14 +68,16 @@ function updateControls() {
   $("tag").textContent = local ? "本地谱面" : selected?.code === "示例" ? "内置练习" :
     selected ? (selected.code.startsWith("F") ? "自制" : "官方") + "  /  " + selected.code : "等待选曲";
   $("title").textContent = local ? file?.name || "请选择 TJA 或 ZIP" : selected?.title || "从曲库选一首歌";
-  $("play").disabled = !ready || running || lookBusy || !(local ? file : selected);
+  $("play").disabled = !ready || running || lookBusy || musicState === "pending" || !(local ? file : selected);
   $("controls").disabled = running;
   $("running").hidden = !running;
   $("demo").disabled = running;
   $("clear").hidden = !$("audio").files.length;
   const sound = $("panels").hidden ? "鼓声" : "OurTaikoPlay 原版击打音效";
   $("sound").textContent = $("audio").files.length ? "本次配乐使用 " + $("audio").files[0].name :
-    local ? `未提供配乐时，仅保留${sound}。` : `自动匹配本地配乐，未匹配时仅保留${sound}。`;
+    musicState === "found" ? `完整原曲与${sound}将按谱面时间混音。` :
+    local || selected?.code === "示例" ? `未提供配乐时，仅保留${sound}。` :
+    selected ? `未匹配原曲时仅保留${sound}。` : "选曲后自动核对游戏缓存和已连接曲库，也可上传配乐。";
   for (const el of $("songs").children) el.setAttribute("aria-pressed", String(el.dataset.code === selected?.code));
 }
 function choose(song, target = "cloud") {
@@ -55,7 +91,7 @@ function choose(song, target = "cloud") {
   }
   $("side").value = $("route").value = "auto";
   notice();
-  updateControls();
+  matchMusic();
 }
 async function search(p) {
   const seq = ++queryNo;
@@ -110,9 +146,10 @@ async function upload(file) {
 }
 async function run(e) {
   e.preventDefault();
-  if (running || !ready || lookBusy || (mode === "cloud" && !selected)) return;
+  if (running || !ready || lookBusy || musicState === "pending" || (mode === "cloud" && !selected)) return;
   notice();
   const payload = { song: mode === "cloud" ? selected.code : "", files: [], credit: $("credit").value.trim() };
+  if (musicState === "found") payload.require_music = true;
   if (lookReady) payload.appearance = readLook();
   for (const k of ["level","roll","balloon","seed","side","route","course"]) payload[k] = $(k).value;
   const files = [mode === "import" && $("tja").files[0], $("audio").files[0]].filter(Boolean);
@@ -507,7 +544,8 @@ $("level").oninput = () => {
   updatePlayer();
 };
 $("range").oninput = () => { $("level").value = $("range").value; updatePlayer(); };
-$("tja").onchange = $("audio").onchange = () => { $("credit").value = ""; updateControls(); };
+$("matchAgain").onclick = () => matchMusic(true);
+$("tja").onchange = $("audio").onchange = () => { $("credit").value = ""; matchMusic(); };
 $("clear").onclick = () => { $("audio").value = ""; $("audio").onchange(); };
 $("settings").onsubmit = run;
 $("preview").onclick = preview;

@@ -115,6 +115,15 @@ summary{cursor:pointer;padding:12px 0}
 .upload{margin:0 0 10px;font-size:13px}
 #clear{font-size:13px;min-height:30px;padding:4px 10px;color:var(--accent)}
 #sound{overflow-wrap:anywhere}
+#music{background:var(--soft);padding:10px 12px;border-radius:10px;margin-bottom:14px}
+#music [role=status]{min-width:0;overflow-wrap:anywhere}
+#musicState,#musicSource{display:block}
+#musicSource{font-size:12px;margin-top:1px}
+#music[data-state=found]{background:#e7f6ef}
+#music[data-state=found] b{color:#176449}
+:root[data-theme=dark] #music[data-state=found]{background:#173e37}
+:root[data-theme=dark] #music[data-state=found] b{color:#93ead2}
+#matchAgain{font-size:12px;min-height:32px;padding:4px 9px}
 #tja,.upload input{overflow:hidden;text-overflow:ellipsis}
 input[type=file]{display:block;margin:10px auto 0;width:100%;font-size:13px}
 input::file-selector-button{padding:7px 12px;background:var(--navy);color:white;border:0;border-radius:8px;cursor:pointer}
