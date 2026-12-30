@@ -1,5 +1,7 @@
+import asyncio
 import json
 import os
+import time
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -104,6 +106,7 @@ async def test_plugin_and_quoted_tja(
         await scheduler._process_stages(event)
         assert len(replies) == 2
         assert "全良" in replies[-1] and "纯鼓声" in replies[-1], replies
+        assert replies[-1].count("生成用时") == 1
         assert description in replies[-1]
         assert config["level"] == 8
         assert ("OurTaikoPlay 原版音效" if player else "OurTaikoPlay 轻量") in replies[
@@ -112,5 +115,82 @@ async def test_plugin_and_quoted_tja(
         video = event.send.await_args.args[0].chain[0]
         assert isinstance(video, Comp.Video)
         assert Path(video.path).stat().st_size > 0 and file.exists()
+    finally:
+        await plugin.terminate()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_long_play_reminder_and_send_time(tmp_path, monkeypatch, cancel):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    pytest.importorskip("astrbot")
+    from .. import main, service
+
+    plugin = object.__new__(main.TaikoAI)
+    plugin.studio = service.Studio(tmp_path, {"renderer": "内置舞台"})
+    release = asyncio.Event()
+
+    async def prepare_theme():
+        await release.wait()
+
+    async def send_video(_):
+        nonlocal now
+        now += 15
+
+    monkeypatch.setattr(plugin.studio, "theme", prepare_theme)
+    monkeypatch.setattr(service, "render", lambda take, path, *a, **kw: path.touch())
+    event = SimpleNamespace(get_messages=list, plain_result=str, send=send_video)
+    replies = plugin._play(event, "/aiplay 示例")
+    try:
+        assert "已开始" in await anext(replies)
+        job = plugin.studio.active
+        now = job.started_at + 60
+        monkeypatch.setattr(
+            service, "time", SimpleNamespace(monotonic=lambda: now, time=time.time)
+        )
+        if cancel:
+            job.stop.set()
+            release.set()
+            assert [message async for message in replies] == ["演奏已取消。"]
+            return
+        job.update(42)
+        reminder = await asyncio.wait_for(anext(replies), timeout=2)
+        assert "已用时 1 分钟" in reminder and "42%" in reminder
+        now += 63.4
+        release.set()
+        [report] = [message async for message in replies]
+        assert report.endswith("生成用时 2 分 3.4 秒")
+        assert job.elapsed == pytest.approx(123.4)
+        assert now - job.started_at == pytest.approx(138.4)
+    finally:
+        release.set()
+        await plugin.terminate()
+
+
+@pytest.mark.asyncio
+async def test_panel_elapsed_stops_with_report(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    pytest.importorskip("astrbot")
+    from .. import main, service
+
+    plugin = object.__new__(main.TaikoAI)
+    plugin.studio = service.Studio(tmp_path, {"renderer": "内置舞台"})
+    monkeypatch.setattr(service, "render", lambda take, path, *a, **kw: path.touch())
+    try:
+        key, job = plugin.studio.start("page:tester", {"song": "示例"})
+        request = SimpleNamespace(username="tester", query={"id": key})
+        monkeypatch.setattr(main, "request", request)
+        now = job.started_at + 5.2
+        monkeypatch.setattr(
+            service, "time", SimpleNamespace(monotonic=lambda: now, time=time.time)
+        )
+        running = json.loads((await plugin.status()).body)
+        assert not running["report"] and running["elapsed"] == "5.2 秒"
+        now += 60
+        await job.task
+        now += 30
+        done = json.loads((await plugin.status()).body)
+        assert done["elapsed"] == "1 分 5.2 秒"
+        assert done["report"].endswith("生成用时 " + done["elapsed"])
     finally:
         await plugin.terminate()

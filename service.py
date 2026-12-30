@@ -19,7 +19,7 @@ from .cloud_looks import DressingRoom
 from .fitting import FittingRoom
 from .inputs import get_attachment, prepare
 from .library import Library
-from .media import render
+from .media import format_elapsed, render
 from .ourtaiko import CAPTURE, LIGHT, player_path, renderer_name
 from .performance import ASSETS, Profile, perform
 from .playback import preview
@@ -42,6 +42,13 @@ class Job:
     phase: str = "正在读取谱面"
     error: str = ""
     report: str = ""
+    started_at: float = field(default_factory=time.monotonic, init=False)
+    finished_at: float | None = field(default=None, init=False)
+
+    @property
+    def elapsed(self) -> float:
+        end = self.finished_at if self.finished_at is not None else time.monotonic()
+        return end - self.started_at
 
     def update(self, n):
         self.progress = n
@@ -321,6 +328,9 @@ class Studio:
             LOG.exception("演奏生成失败")
             job.error = "演奏生成失败，请查看插件日志。"
         finally:
+            job.finished_at = time.monotonic()
+            if job.report:
+                job.report += f"\n生成用时 {format_elapsed(job.elapsed)}"
             if self.renderer == CAPTURE:
                 await self.trim_wardrobe()
             self.active = None

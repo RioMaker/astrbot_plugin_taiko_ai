@@ -161,6 +161,7 @@ async function run(e) {
   resetPreview();
   $("output").hidden = true;
   $("progress").value = 0;
+  $("elapsed").textContent = "";
   $("phase").textContent = files.length ? "正在上传文件…" : "正在准备演奏…";
   $("cancel").disabled = true;
   updateControls();
@@ -171,7 +172,11 @@ async function run(e) {
     for (;;) {
       const info = await bridge.apiGet("status", { id: job });
       if (info.error) throw new Error(info.error);
-      $("phase").textContent = info.phase + (info.progress ? "  " + info.progress + "%" : "");
+      $("phase").textContent = info.phase;
+      $("elapsed").textContent = [
+        info.progress ? info.progress + "%" : "",
+        info.elapsed ? "已用时 " + info.elapsed : ""
+      ].filter(Boolean).join(" · ");
       $("progress").value = info.progress;
       if (info.report) {
         previewBytes = info.bytes;

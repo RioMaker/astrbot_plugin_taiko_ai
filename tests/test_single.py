@@ -197,7 +197,9 @@ def test_standalone_with_long_audio_and_no_capture(tmp_path, monkeypatch, capsys
             str(out),
         ]
     )
-    assert "1,000,000" in capsys.readouterr().out
+    report = capsys.readouterr().out
+    assert "1,000,000" in report
+    assert "视频时长" in report and report.count("生成用时") == 1
     data = subprocess.check_output(
         [
             media.ffmpeg(),

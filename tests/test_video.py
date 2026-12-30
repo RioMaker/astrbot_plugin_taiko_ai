@@ -6,8 +6,15 @@ import numpy as np
 import pytest
 
 from ..chart import Problem, parse
-from ..media import RATE, decode_audio, ffmpeg, mix, render
+from ..media import RATE, decode_audio, ffmpeg, format_elapsed, mix, render
 from ..performance import Profile, perform
+
+
+def test_format_elapsed():
+    assert format_elapsed(0.001) == "不足 0.1 秒"
+    assert format_elapsed(12.34) == "12.3 秒"
+    assert format_elapsed(59.99) == "1 分钟"
+    assert format_elapsed(125.6) == "2 分 5.6 秒"
 
 
 def make_wave(path):

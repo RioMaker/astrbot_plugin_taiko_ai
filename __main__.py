@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import time
 from pathlib import Path
 
 from .chart import MAX_TJA, Problem, parse
 from .library import paired_audio
-from .media import render
+from .media import format_elapsed, render
 from .performance import ASSETS, Profile, perform
 from .theme import Theme
 
@@ -55,6 +56,7 @@ def main(argv=None):
         "--full-result", action="store_true", help="按原速逐项结算，默认压缩至 4 秒"
     )
     args = parser.parse_args(argv)
+    started_at = time.monotonic()
     try:
         if not args.audio and not args.no_audio and args.chart != ASSETS / "demo.tja":
             args.audio = paired_audio(args.chart)
@@ -97,8 +99,12 @@ def main(argv=None):
         )
     except (Problem, OSError) as exc:
         parser.error(str(exc))
+    elapsed = format_elapsed(time.monotonic() - started_at)
     print(take.describe())
-    print(f"{args.output} · {duration:.2f} 秒 · {args.fps} FPS · {theme.sound}")
+    print(
+        f"{args.output} · 视频时长 {duration:.2f} 秒 · {args.fps} FPS · {theme.sound}"
+    )
+    print(f"生成用时 {elapsed}")
 
 
 if __name__ == "__main__":

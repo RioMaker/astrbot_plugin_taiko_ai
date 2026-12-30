@@ -17,6 +17,7 @@ from .appearance import normalize
 from .chart import Problem
 from .inputs import LIMITS, command, split_command, suffix, validate
 from .library import save
+from .media import format_elapsed
 from .ourtaiko import LIGHT, player_path
 from .performance import Profile
 from .ranks import panel_scale
@@ -35,6 +36,7 @@ HELP = """太鼓 AI 演奏
 梅（简单）1–5，竹（一般）1–7，松（困难）1–8，鬼与里 1–10。
 曲库与五维数据来自 OurTaikoNET，感谢 OurTaikoPlay、TaikoLab 和各位谱师。"""
 CHUNK = 768 * 1024
+CHAT_REMINDER_SECONDS = 60
 
 
 def chat_access(fn):
@@ -234,6 +236,14 @@ class TaikoAI(Star):
                 return
             _, job = self.studio.start("chat", args, files)
             yield event.plain_result("已开始准备太鼓演奏，完成后会发送视频和成绩。")
+            _, pending = await asyncio.wait(
+                {job.task}, timeout=max(0, CHAT_REMINDER_SECONDS - job.elapsed)
+            )
+            if pending and job.finished_at is None and not job.stop.is_set():
+                progress = f"，进度 {job.progress}%" if job.progress else ""
+                yield event.plain_result(
+                    f"演奏视频仍在生成，已用时 {format_elapsed(job.elapsed)}{progress}。"
+                )
             await asyncio.shield(job.task)
             if job.error:
                 raise Problem(job.error)
@@ -412,6 +422,7 @@ class TaikoAI(Star):
             {
                 "progress": job.progress,
                 "phase": job.phase,
+                "elapsed": format_elapsed(job.elapsed),
                 "error": job.error,
                 "report": job.report,
                 "bytes": job.path.stat().st_size if job.report else 0,

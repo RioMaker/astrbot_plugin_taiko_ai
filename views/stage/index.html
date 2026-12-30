@@ -145,7 +145,10 @@
       </form>
       <div id="running" hidden>
         <progress id="progress" max="100" value="0"></progress>
-        <div class="row"><span role="status" id="phase"></span><button id="cancel" disabled>取消</button></div>
+        <div class="row">
+          <div><span role="status" id="phase"></span><small role="timer" id="elapsed"></small></div>
+          <button id="cancel" disabled>取消</button>
+        </div>
       </div>
     </section>
   </div>

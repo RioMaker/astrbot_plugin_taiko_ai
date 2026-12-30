@@ -33,6 +33,17 @@ MAX_DURATION = 730
 RESULT_SECONDS = COMPACT_SECONDS
 
 
+def format_elapsed(seconds: float) -> str:
+    if seconds < 0.1:
+        return "不足 0.1 秒"
+    minutes, seconds = divmod(round(seconds, 1), 60)
+    if not minutes:
+        return f"{seconds:g} 秒"
+    if not seconds:
+        return f"{minutes:g} 分钟"
+    return f"{minutes:g} 分 {seconds:g} 秒"
+
+
 def ffmpeg():
     try:
         return imageio_ffmpeg.get_ffmpeg_exe()
