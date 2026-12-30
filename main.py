@@ -240,9 +240,9 @@ class TaikoAI(Star):
                 {job.task}, timeout=max(0, CHAT_REMINDER_SECONDS - job.elapsed)
             )
             if pending and job.finished_at is None and not job.stop.is_set():
-                progress = f"，进度 {job.progress}%" if job.progress else ""
+                progress = f"进度 {job.progress}%" if job.progress else job.phase
                 yield event.plain_result(
-                    f"演奏视频仍在生成，已用时 {format_elapsed(job.elapsed)}{progress}。"
+                    f"演奏视频仍在生成，已用时 {format_elapsed(job.elapsed)}，{progress}。"
                 )
             await asyncio.shield(job.task)
             if job.error:

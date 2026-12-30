@@ -11,7 +11,13 @@
 
 面板随进度显示已用时间。聊天中，生成满 1 分钟仍未完成时，机器人会提醒一次，有视频进度时一并显示。完成后，聊天和面板的成绩末尾都会显示「生成用时」，例如「生成用时 1 分 23.4 秒」。计时从插件接收演奏任务开始，包含准备谱面、匹配配乐和生成 MP4 的时间，不含面板上传文件或平台发送视频的时间。
 
-支持 AstrBot 4.29.4 至 5.0 之前的版本。本地验证环境为 Python 3.12 和 AstrBot 4.30.5。编码器由 imageio-ffmpeg 提供。没有适配当前系统的二进制包时，可安装支持 libx264 和 AAC 的 FFmpeg，并用 `IMAGEIO_FFMPEG_EXE` 指向它。
+支持 AstrBot 4.29.4 至 5.0 之前的版本。本地验证环境为 Python 3.12 和 AstrBot 4.30.5。
+
+### FFmpeg
+
+安装插件、查歌和预览装扮都不下载 FFmpeg。生成视频时，插件优先使用运行环境 `PATH` 中支持 libx264 和 AAC 的 `ffmpeg`。Docker 部署时请检查容器内的环境。若已手动设置 `IMAGEIO_FFMPEG_EXE`，插件会使用指定的可执行文件，路径无效时会提示修正。
+
+系统没有可用的 FFmpeg 时，插件会先复用已安装的 `imageio-ffmpeg` 或之前下载的副本。两者都不可用时，才通过当前 Python 的 pip 下载适合本机的 `imageio-ffmpeg` 二进制包。只保留验证通过的 FFmpeg，缓存到插件数据目录的 `bin/` 下，独立命令行使用 `~/.cache/astrbot_plugin_taiko_ai/`。在离线环境请预先装好 FFmpeg。
 
 ## 独立导出 MP4
 

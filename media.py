@@ -13,12 +13,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Timer
 
-import imageio_ffmpeg
 import numpy as np
 from PIL import Image
 
 from .chart import Problem
 from .credits import audio_tags, stamp
+from .encoder import ffmpeg
 from .library import MAX_AUDIO, audio_format
 from .ourtaiko import HEIGHT, WIDTH, capture
 from .performance import Take
@@ -44,15 +44,6 @@ def format_elapsed(seconds: float) -> str:
     return f"{minutes:g} 分 {seconds:g} 秒"
 
 
-def ffmpeg():
-    try:
-        return imageio_ffmpeg.get_ffmpeg_exe()
-    except RuntimeError as exc:
-        raise Problem(
-            "找不到 FFmpeg，请安装 imageio-ffmpeg 或配置 IMAGEIO_FFMPEG_EXE。"
-        ) from exc
-
-
 @lru_cache(maxsize=4)
 def sound(blue, large):
     # A membrane transient or a wooden rim click. Only triggered by actual inputs.
@@ -70,7 +61,7 @@ def sound(blue, large):
     return (0.51 if large else 0.39) * y * np.minimum(1, x * 2800)
 
 
-def decode_audio(source: Path, dest: Path, duration, delay=0):
+def decode_audio(source: Path, dest: Path, duration, delay=0, *, ffmpeg_exe=None):
     if (
         not source.is_file()
         or not 0 < source.stat().st_size <= MAX_AUDIO
@@ -78,13 +69,14 @@ def decode_audio(source: Path, dest: Path, duration, delay=0):
     ):
         raise Problem("请选择有效配乐，文件最大 64 MiB。")
     # Force an audio demuxer and an isolated input. A renamed playlist must not be followed.
+    ffmpeg_exe = ffmpeg_exe or ffmpeg()
     local = dest.with_name("decode" + source.suffix.lower())
     tags = dest.with_suffix(".ffmeta")
     if source.resolve() == local.resolve():
         local = dest.with_name("isolated" + source.suffix.lower())
     shutil.copyfile(source, local)
     args = [
-        ffmpeg(),
+        ffmpeg_exe,
         "-v",
         "error",
         "-nostdin",
@@ -162,7 +154,7 @@ def pcm_sample(path, seconds=2):
         ) from exc
 
 
-def theme_sounds(theme, folder):
+def theme_sounds(theme, folder, *, ffmpeg_exe=None):
     if not theme or "don" not in theme.paths:
         return None
     sounds = {}
@@ -173,7 +165,7 @@ def theme_sounds(theme, folder):
             sounds[blue, True] = pcm * 0.38
             continue
         sample_path = folder / f"{key}.pcm"
-        decode_audio(theme.paths[key], sample_path, 1)
+        decode_audio(theme.paths[key], sample_path, 1, ffmpeg_exe=ffmpeg_exe)
         stereo = np.fromfile(sample_path, "<i2").reshape(-1, 2)
         samples = stereo.mean(axis=1, dtype=np.float32) * (0.72 / 32768)
         sounds[blue, False] = sounds[blue, True] = samples
@@ -271,6 +263,7 @@ def mix(
     complete_fps=None,
     theme=None,
     result_seconds=RESULT_SECONDS,
+    ffmpeg_exe=None,
 ):
     # Delay the decoded stream by an exact sample count, then mix in that
     # same file. No second full-length WAV is needed while encoding.
@@ -282,7 +275,11 @@ def mix(
         if start >= (lead + take.chart.duration) * RATE:
             raise Problem("OFFSET 超过谱面时长，配乐与谱面没有重叠。")
         tags = decode_audio(
-            source, path, MAX_DURATION if complete_fps else duration, start
+            source,
+            path,
+            MAX_DURATION if complete_fps else duration,
+            start,
+            ffmpeg_exe=ffmpeg_exe,
         )
         samples = path.stat().st_size // 4
         if samples <= round(lead * RATE):
@@ -301,7 +298,7 @@ def mix(
         strikes = strikes_for(
             take,
             lead,
-            theme_sounds(theme, folder),
+            theme_sounds(theme, folder, ffmpeg_exe=ffmpeg_exe),
             soften_rolls="cue_don" in paths and paths["cue_don"] == paths.get("don"),
         )
         if any(key.startswith("cue_") for key in paths):
@@ -408,11 +405,11 @@ def audio_options(track, comment):
     ]
 
 
-def mux(video, track, comment, out):
+def mux(video, track, comment, out, ffmpeg_exe):
     # H.264 is already encoded. Only the completed audio stream needs encoding.
     subprocess.run(
         [
-            ffmpeg(),
+            ffmpeg_exe,
             "-v",
             "error",
             "-nostdin",
@@ -447,6 +444,7 @@ def render(
     native_sound=True,
     full_result=False,
     size_limit=LIMIT,
+    ffmpeg_exe=None,
 ):
     # Chat and the dashboard use LIMIT. A direct local export can choose a
     # larger bit budget without increasing the bot's upload or cache limits.
@@ -470,6 +468,7 @@ def render(
     duration = frames / fps
     if duration > MAX_DURATION:
         raise Problem("视频时长超限，请检查 OFFSET 和延迟。")
+    ffmpeg_exe = ffmpeg_exe or ffmpeg(cancel=cancel)
     if not player and not theme:
         stage = Stage(take)
         stage.end = math.inf
@@ -487,6 +486,7 @@ def render(
             theme=theme,
             complete_fps=fps if matched else None,
             result_seconds=result_seconds,
+            ffmpeg_exe=ffmpeg_exe,
         )
         block = bytearray(4 * RATE // fps)
         if matched and audio:
@@ -537,7 +537,7 @@ def render(
             int(365000 * size_limit / LIMIT / duration) - 140,
         )
         cmd = [
-            ffmpeg(),
+            ffmpeg_exe,
             "-nostdin",
             "-v",
             "error",
@@ -649,7 +649,7 @@ def render(
             if cancel and cancel.is_set():
                 raise Problem("演奏已取消。")
             if not theme:
-                mux(video, track, comment, completed)
+                mux(video, track, comment, completed, ffmpeg_exe)
         except (OSError, subprocess.SubprocessError) as exc:
             raise Problem("视频编码失败，请检查 FFmpeg 和剩余空间。") from exc
         if not 0 < completed.stat().st_size <= size_limit:

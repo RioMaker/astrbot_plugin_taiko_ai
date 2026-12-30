@@ -16,6 +16,7 @@ from threading import Event
 from .appearance import cache_root, current, normalize, plain
 from .chart import Problem, parse
 from .cloud_looks import DressingRoom
+from .encoder import ffmpeg
 from .fitting import FittingRoom
 from .inputs import get_attachment, prepare
 from .library import Library
@@ -299,6 +300,10 @@ class Studio:
                         mode = "无配乐"
                 if song and not audio:
                     mode = "未匹配原曲，" + mode
+                job.phase = "正在准备 FFmpeg（首次使用可能需要下载）"
+                ffmpeg_exe = await asyncio.to_thread(
+                    ffmpeg, self.root / "bin", job.stop
+                )
                 job.phase = f"{chart.title} · {engine} · {mode} · 正在生成视频"
                 await asyncio.to_thread(
                     render,
@@ -314,6 +319,7 @@ class Studio:
                     credit=credit,
                     matched=matched,
                     full_result=self.full_result,
+                    ffmpeg_exe=ffmpeg_exe,
                 )
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
