@@ -176,6 +176,7 @@ def blocks(data: bytes):
                 "LEVEL",
                 "TITLE",
                 "TITLEJA",
+                "SUBTITLE",
                 "BPM",
                 "OFFSET",
                 "BALLOON",

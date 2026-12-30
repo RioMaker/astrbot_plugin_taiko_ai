@@ -137,7 +137,12 @@ class Studio:
         audio = await self.library.soundtrack(song, game_cache, refresh=refresh)
         source = ""
         if audio:
-            source = "OurTaikoPlay 缓存" if audio.name == song.sha else "已连接曲库"
+            if song.source == "local":
+                source = "本地谱包"
+            elif game_cache and audio.is_relative_to(game_cache):
+                source = "OurTaikoPlay 缓存"
+            else:
+                source = "已连接曲库"
         return audio, source
 
     @property
@@ -243,25 +248,28 @@ class Studio:
                 matched = False
                 audio_source = ""
                 source = "导入谱面"
+                song = None
                 if data is not None:
                     if title:
                         raise Problem("已上传 TJA，请清空歌名或移除谱面后再点歌。")
+                    if not audio:
+                        song = await asyncio.to_thread(self.library.match_upload, data)
                 elif title in ("示例", "练习", "demo"):
                     data = (ASSETS / "demo.tja").read_bytes()
                     source = "内置练习"
                 else:
                     song = await self.library.choose(title)
-                    source = "OurTaiko " + song.code
+                    source = (
+                        "本地曲目 " if song.source == "local" else "OurTaiko "
+                    ) + song.code
                     job.phase = f"正在获取 {song.title}"
                     data = await self.library.chart(song)
-                    if not audio:
-                        job.phase = "正在核对云端曲目对应的原曲"
-                        audio, audio_source = await self.soundtrack(song, player)
-                        matched = bool(audio)
-                        if matched and not credit:
-                            credit = " · ".join(
-                                filter(None, (song.subtitle, song.title))
-                            )
+                if song and not audio:
+                    job.phase = "正在核对谱面对应的原曲"
+                    audio, audio_source = await self.soundtrack(song, player)
+                    matched = bool(audio)
+                    if matched and not credit:
+                        credit = " · ".join(filter(None, (song.subtitle, song.title)))
                 if require_music and not audio:
                     raise Problem("原曲已不可用，请检查已连接曲库或上传配乐。")
                 if job.stop.is_set():
@@ -282,6 +290,8 @@ class Studio:
                     engine += f" · {theme.sound}"
                     if not audio and any(key.startswith("cue_") for key in theme.paths):
                         mode = "无配乐"
+                if song and not audio:
+                    mode = "未匹配原曲，" + mode
                 job.phase = f"{chart.title} · {engine} · {mode} · 正在生成视频"
                 await asyncio.to_thread(
                     render,

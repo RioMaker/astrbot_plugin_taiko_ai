@@ -28,6 +28,7 @@ NAME = "astrbot_plugin_taiko_ai"
 HELP = """太鼓 AI 演奏
 /ai 千本樱    /ai O1748 里
 /aiplay 超人 千本樱    /aiplay 14.5 O1748 里
+/ai 本地    /aiplay L1    点歌自动匹配原曲
 /airandom 10    /ai random 松8
 曲名前可写段位名（如超人、金超人、金虹达人）或数值（0～15.5，步长 0.05）。省略时使用默认段位。
 演奏默认表鬼。随机只写星级时，从表鬼和里谱中抽一首。
@@ -95,7 +96,7 @@ class TaikoAI(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.studio = Studio(StarTools.get_data_dir(NAME), config)
-        self.songbook = SongBook()
+        self.songbook = SongBook(self.studio.library)
         self.upload_lock = asyncio.Lock()
         self.appearance_lock = asyncio.Lock()
         context.register_web_api(
@@ -107,7 +108,7 @@ class TaikoAI(Star):
         for action, method, description in (
             ("defaults", "GET", "读取默认演奏参数"),
             ("appearance_preview", "POST", "预览演奏主题与装扮"),
-            ("search", "GET", "查询 OurTaiko 曲库"),
+            ("search", "GET", "查询本地与 OurTaiko 曲库"),
             ("accompaniment", "GET", "核对选中曲目的原曲"),
             ("upload", "POST", "临时上传谱面或配乐"),
             ("play", "POST", "生成演奏视频"),
@@ -350,7 +351,7 @@ class TaikoAI(Star):
                 "total": len(matches),
                 "page": page,
                 "songs": [s.public() for s in matches[offset : offset + 8]],
-                "stale": self.studio.library.stale,
+                "stale": self.studio.library.stale and q.get("source") != "local",
             }
         )
 

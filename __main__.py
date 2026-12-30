@@ -6,6 +6,7 @@ import argparse
 from pathlib import Path
 
 from .chart import MAX_TJA, Problem, parse
+from .library import paired_audio
 from .media import render
 from .performance import ASSETS, Profile, perform
 from .theme import Theme
@@ -25,7 +26,11 @@ def main(argv=None):
     parser.add_argument(
         "-o", "--output", type=Path, required=True, help="输出 MP4 路径"
     )
-    parser.add_argument("--audio", type=Path, help="本地配乐，按谱面 OFFSET 对齐")
+    music = parser.add_mutually_exclusive_group()
+    music.add_argument(
+        "--audio", type=Path, help="指定配乐，默认自动匹配同目录同名音频"
+    )
+    music.add_argument("--no-audio", action="store_true", help="仅保留鼓声和主题音效")
     parser.add_argument(
         "--theme", type=Path, help="本地主题目录或 OurTaikoPlay 源码工程"
     )
@@ -51,6 +56,10 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
     try:
+        if not args.audio and not args.no_audio and args.chart != ASSETS / "demo.tja":
+            args.audio = paired_audio(args.chart)
+            if args.audio:
+                print(f"已自动匹配配乐 · {args.audio.name}")
         if args.output.suffix.lower() != ".mp4" or args.output.resolve() in (
             args.chart.resolve(),
             args.audio.resolve() if args.audio else None,

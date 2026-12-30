@@ -28,16 +28,16 @@
   <div class="columns">
     <section>
       <div class="tabs" aria-label="谱面来源">
-        <button aria-pressed="true" id="cloud">云端曲库</button>
+        <button aria-pressed="true" id="cloud">点歌曲库</button>
         <button aria-pressed="false" id="import">导入 TJA</button>
       </div>
       <div id="catalog">
         <form id="find" class="row">
-          <select id="source" aria-label="选择曲库"><option value="all">全部</option><option value="official">官方</option><option value="fanmade">自制</option></select>
+          <select id="source" aria-label="选择曲库"><option value="all">全部</option><option value="local">本地</option><option value="official">官方</option><option value="fanmade">自制</option></select>
           <input id="query" aria-label="搜索词" type="search" placeholder="输入曲名或编号" maxlength="128">
           <button type="submit">搜索</button>
         </form>
-        <div class="row note"><span id="total" role="status">正在读取曲库…</span><span>OurTaiko</span></div>
+        <div class="row note"><span id="total" role="status">正在读取曲库…</span><span>选曲后自动匹配原曲</span></div>
         <div id="songs"></div>
         <div class="row pagination"><button id="back" disabled>上一页</button><span id="page"></span><button id="next" disabled>下一页</button></div>
       </div>
@@ -46,7 +46,7 @@
           <input id="tja" type="file" accept=".tja,.zip">
         </label>
         <p>可直接上传一份 TJA，或在 ZIP 里放一份 TJA 和一份配乐。TJA 最大 4 MiB，配乐最大 64 MiB。</p>
-        <p>支持 UTF-8、Shift-JIS 等编码。谱面中指定的 WAVE 文件不会自动读取，请把音频一起上传。</p>
+        <p>支持 UTF-8、Shift-JIS 等编码。单独上传 TJA 时会核对本地谱包和已缓存的谱面。未匹配时可手动添加配乐。</p>
       </div>
     </section>
     <section class="settings">

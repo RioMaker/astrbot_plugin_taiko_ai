@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from .chart import COURSES, LABELS, STAR_LIMITS, Problem, course_name, text_line
-from .library import REMOTE_ERRORS, SITE, SOURCES, read_http
+from .library import LOCAL_CODE, REMOTE_ERRORS, SITE, SOURCES, key, read_http
 
 AXES = (
     ("stamina", "体力"),
@@ -231,7 +231,9 @@ def _number(query):
 
 
 def is_number(token):
-    return _number(token)[1] is not None
+    return _number(token)[1] is not None or bool(
+        LOCAL_CODE.fullmatch(key(token).lstrip("#").upper())
+    )
 
 
 def _query(raw, details):
@@ -283,7 +285,8 @@ def random_filter(raw):
 class SongBook:
     """The public site provides ratings only in chart details. Never cache audio or PNGs."""
 
-    def __init__(self):
+    def __init__(self, library=None):
+        self.library = library
         self.cache = {}
         # Independent course counts can load in parallel. Identical requests
         # still share the first response, with a bounded set of locks.
@@ -376,6 +379,34 @@ class SongBook:
     async def lookup(self, raw, *, details=True):
         query, course, page = _query(raw, details)
         prefix, number = _number(query)
+        if self.library and number is None:
+            name = query.removeprefix("曲名=")
+            local = name == "本地" or name.startswith("本地 ")
+            term = name.removeprefix("本地").strip() if local else name
+            songs = await self.library.search(term, "local")
+            if (
+                local
+                or LOCAL_CODE.fullmatch(key(term).lstrip("#").upper())
+                or any(key(term) in s.names for s in songs)
+            ):
+                if not songs:
+                    return Result("本地曲库没有匹配曲目。")
+                items = songs[(page - 1) * 8 : page * 8]
+                if not items:
+                    return Result("本页没有曲目，请检查页码。")
+                lines = [
+                    f"本地曲库 · 共 {len(songs)} 首",
+                    *(s.summary() for s in items),
+                ]
+                if len(songs) > page * 8:
+                    lines.append(f"下一页 /ai {query} 页={page + 1}")
+                first = items[0]
+                if course not in first.courses:
+                    course = (
+                        "Oni" if "Oni" in first.courses else next(iter(first.courses))
+                    )
+                lines.append(f"/aiplay {first.code} {LABELS[course]}")
+                return Result("\n".join(lines))
         sources = [src for src, id_ in SOURCES.items() if not prefix or prefix == id_]
         if number is not None:
             pages, notice = await self._both(sources, number=number)

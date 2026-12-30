@@ -10,15 +10,17 @@ import re
 import time
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import aiohttp
 
-from .chart import LABELS, MAX_TJA, Problem, text_line
+from .chart import LABELS, MAX_TJA, Problem, blocks, number, text_line
 
 SITE = "https://net.ourtaiko.org/api/v2"
 CDN = "https://distrib.ourtaiko.org/"
 SOURCES = {"official": "O", "fanmade": "F"}
+LOCAL_CODE = re.compile(r"L[1-9][0-9]{0,11}")
 AUDIO = {
     ".ogg": "ogg",
     ".opus": "ogg",
@@ -153,6 +155,74 @@ def decode_catalog(data: bytes):
     return sorted(entries, key=lambda x: (x.source != "official", -int(x.code[1:])))
 
 
+def regular_file(path, limit):
+    return not path.is_symlink() and path.is_file() and 0 < path.stat().st_size <= limit
+
+
+def paired_audio(chart):
+    """Find one adjacent, same-stem file for an explicitly managed local chart."""
+    if chart.is_symlink() or chart.parent.is_symlink():
+        return None
+    pairs = [
+        path
+        for path in chart.parent.iterdir()
+        if path.stem == chart.stem and path.suffix.lower() in AUDIO
+    ]
+    if len(pairs) == 1 and regular_file(pairs[0], MAX_AUDIO):
+        return pairs[0]
+    return None
+
+
+@lru_cache(maxsize=512)
+def local_metadata(path, revision):
+    """Cache only the parsed metadata. Recheck the chart itself before playing."""
+    data = path.read_bytes()
+    parts = blocks(data)
+    meta, _ = next(iter(parts.values()))
+    title = text_line(meta.get("TITLE") or meta.get("TITLEJA") or "")
+    if not title:
+        raise Problem("本地曲目缺少曲名。")
+    levels = {}
+    for (course, _), (fields, _) in parts.items():
+        stars = number(fields.get("LEVEL") or 0, "星级", 0, 999)
+        levels.setdefault(course, int(stars) if stars.is_integer() else stars)
+    names = tuple(dict.fromkeys(key(t) for t in (title, meta.get("TITLEJA")) if t))
+    return Song(
+        "local",
+        hashlib.sha256(data).hexdigest(),
+        path.stem,
+        title,
+        text_line(meta.get("SUBTITLE", "")).lstrip("+-"),
+        levels,
+        names,
+        "",
+        0,
+    )
+
+
+def local_catalog(folder):
+    if folder.is_symlink() or not folder.is_dir():
+        return []
+    songs = []
+    for path in folder.glob("L*.tja"):
+        if not LOCAL_CODE.fullmatch(path.stem):
+            continue
+        try:
+            if regular_file(path, MAX_TJA):
+                stat = path.stat()
+                revision = (
+                    stat.st_ino,
+                    stat.st_size,
+                    stat.st_mtime_ns,
+                    stat.st_ctime_ns,
+                )
+                songs.append(local_metadata(path, revision))
+        except (OSError, Problem):
+            # A partially copied or invalid pair must not hide the other songs.
+            continue
+    return sorted(songs, key=lambda s: int(s.code[1:]))
+
+
 async def read_http(url, limit, *, missing_ok=False):
     timeout = aiohttp.ClientTimeout(total=35, sock_connect=8)
     async with (
@@ -240,6 +310,7 @@ def trim_charts(base):
 class Library:
     def __init__(self, root: Path, audio_dir=""):
         self.root = root
+        self.local = root / "songs"
         self.music = Path(audio_dir).expanduser() if audio_dir else root / "audio"
         self.songs = []
         self.expires = 0
@@ -288,14 +359,27 @@ class Library:
 
     async def search(self, query="", source="all"):
         if (
-            source not in (*SOURCES, "all")
+            source not in (*SOURCES, "local", "all")
             or not isinstance(query, str)
             or len(query) > 128
         ):
             raise Problem("曲库或搜索词无效。")
         q = key(query).lstrip("#")
         matches = []
-        for s in await self.catalog():
+        songs = []
+        if source in ("all", "local") and not re.fullmatch(r"[of][0-9]{1,12}", q):
+            songs = await asyncio.to_thread(local_catalog, self.local)
+            if LOCAL_CODE.fullmatch(q.upper()):
+                return [s for s in songs if s.code.casefold() == q]
+            if q and (exact := [s for s in songs if q in s.names]):
+                return exact
+        if source != "local":
+            try:
+                songs.extend(await self.catalog())
+            except Problem:
+                if not songs:
+                    raise
+        for s in songs:
             if source != "all" and source != s.source:
                 continue
             if q == s.code.casefold():
@@ -313,6 +397,42 @@ class Library:
                 )
             )
         return matches
+
+    def match_upload(self, data):
+        """Only byte-identical charts can reuse a local recording. Never follow WAVE."""
+        digest = hashlib.sha256(data).hexdigest()
+        local = [s for s in local_catalog(self.local) if s.uid == digest]
+        if local:
+            return local[0] if len(local) == 1 else None
+        # Use only already cached, catalog-bound chart manifests. Uploads never
+        # trigger requests to the online catalog or distribution service.
+        charts = self.root / "charts"
+        if charts.is_symlink() or not charts.is_dir():
+            return None
+        catalog = self.songs
+        path = self.root / "catalog.json"
+        if not catalog:
+            try:
+                if not regular_file(path, 32 << 20):
+                    return None
+                catalog = decode_catalog(path.read_bytes())
+            except REMOTE_ERRORS:
+                return None
+        by_id = {s.uid: s for s in catalog if s.sha}
+        matches = {}
+        for info in charts.glob("*.json"):
+            song = by_id.get(info.stem)
+            if not song:
+                continue
+            try:
+                if not regular_file(info, 262144):
+                    continue
+                sha, size, _ = resource(song, info.read_bytes())
+                if sha == digest and size == len(data):
+                    matches[song.sha] = song
+            except REMOTE_ERRORS:
+                continue
+        return next(iter(matches.values())) if len(matches) == 1 else None
 
     async def choose(self, query):
         if not query.strip():
@@ -339,6 +459,8 @@ class Library:
         return matches[0]
 
     async def chart(self, song):
+        if song.source == "local":
+            return await asyncio.to_thread(self.local_chart, song)
         base = self.root / "charts"
         path = base / f"{song.uid}.tja"
         info = base / f"{song.uid}.json"
@@ -368,6 +490,18 @@ class Library:
         except REMOTE_ERRORS as exc:
             raise Problem("未能取得云端谱面，请稍后重试或导入 TJA。") from exc
 
+    def local_chart(self, song):
+        if LOCAL_CODE.fullmatch(song.code) and not self.local.is_symlink():
+            path = self.local / (song.code + ".tja")
+            try:
+                if regular_file(path, MAX_TJA):
+                    data = path.read_bytes()
+                    if hashlib.sha256(data).hexdigest() == song.uid:
+                        return data
+            except OSError:
+                pass
+        raise Problem("本地谱面已变更或不可用，请重新选曲。")
+
     async def soundtrack(self, song, game_cache=None, *, refresh=False):
         # The panel and the render worker share a single metadata index.
         async with self.audio_lock:
@@ -376,7 +510,13 @@ class Library:
             return await asyncio.to_thread(self.audio, song, game_cache)
 
     def audio(self, song, game_cache=None):
-        """Use the cloud recording's identity, never a title, WAVE or URL as a path."""
+        """Use a trusted pair or the catalog recording's identity, never a title or WAVE."""
+        if song.source == "local":
+            try:
+                self.local_chart(song)
+                return paired_audio(self.local / (song.code + ".tja"))
+            except (OSError, Problem):
+                return None
         if not (
             0 < song.size <= MAX_AUDIO
             and isinstance(song.sha, str)

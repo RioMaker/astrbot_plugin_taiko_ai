@@ -1,6 +1,6 @@
 # 太鼓 AI 演奏
 
-用聊天指令或 AstrBot 管理面板点歌，查看 AI 在不同段位下的演奏。插件生成带鼓声、实时判定和结算画面的 MP4，另附文字成绩。默认使用 **OurTaikoPlay 轻量**，直接从谱面合成视频。服务器无需安装游戏、Unity 或桌面环境。
+用聊天指令或 AstrBot 管理面板点歌，查看 AI 在不同段位下的演奏。插件自动匹配本地原曲，生成带鼓声、实时判定和结算画面的 MP4，另附文字成绩。默认使用 **OurTaikoPlay 轻量**，直接从谱面合成视频。服务器无需安装游戏、Unity 或桌面环境。
 
 ## 安装和首次试奏
 
@@ -20,10 +20,10 @@ python -m pip install -r astrbot_plugin_taiko_ai/requirements.txt
 python -m astrbot_plugin_taiko_ai -o demo.mp4 --level 14.5 --seed 411 --fps 60 --full-result
 ```
 
-换用自己的 TJA 和配乐时，显式给出文件路径。省略 `--audio` 只生成鼓声。指定配乐后按谱面 OFFSET 对齐并保留尾音，程序不会按 TJA 内的 WAVE 路径自行查找或下载歌曲。
+传入自己的 TJA 后，程序自动匹配同目录下唯一的同名音频，例如 `song.tja` 与 `song.ogg`。可用 `--audio` 指定其他文件，或用 `--no-audio` 只保留鼓声和主题音效。配乐按谱面 OFFSET 对齐并保留尾音，程序不会按 TJA 内的 WAVE 路径查找或下载歌曲。
 
 ```sh
-python -m astrbot_plugin_taiko_ai song.tja --course Oni --audio song.ogg -o song.mp4
+python -m astrbot_plugin_taiko_ai song.tja --course Oni -o song.mp4
 ```
 
 可选 `--theme /path/to/OurTaikoPlay` 读取本机已有的主题图层。用 `--help` 查看分支、轨道、黄条及气球秒速等参数。视频为 960 × 540，默认 30 FPS，支持 20、30 和 60 FPS。
@@ -159,6 +159,8 @@ WAV 需使用 44.1 kHz、16 位、单声道 PCM，鼓声以外的音效最长 3 
 | 操作 | 发给机器人的消息 |
 | --- | --- |
 | 查歌名、译名或编号 | `/ai 关键词` |
+| 列出或查找本地曲目 | `/ai 本地` 或 `/ai 本地 关键词` |
+| 演奏本地谱包并自动配乐 | `/aiplay 14.5 L1` |
 | 按完整曲名演奏 | `/aiplay 8.5 曲名` 或 `/aiplay 曲名 段位=8.5` |
 | 按搜索结果选谱 | `/aiplay 12 O2999 鬼 黄条=25 气球=30` |
 | 选择里谱、指定随机种子 | `/aiplay 曲名 里 段位=10 种子=411` |
@@ -179,6 +181,16 @@ WAV 需使用 44.1 kHz、16 位、单声道 PCM，鼓声以外的音效最长 3 
 - **音频**支持 OGG、Opus、WAV、MP3、FLAC、M4A 和 AAC。首个小节为时间零点，正 OFFSET 让配乐稍后开始，负 OFFSET 让配乐提前开始。已匹配原曲按实际解码长度保留尾音，播完后进入结算。手动上传的配乐沿用按谱面时长淡出的规则。
 
 ## 连接原曲库
+
+### 本地谱包
+
+从 0.16.0 起，管理员可在 `data/plugin_data/astrbot_plugin_taiko_ai/songs/` 放入自己提供的谱面和配乐。每首歌用一个固定编号，例如 `L1.tja` 与 `L1.ogg`、`L2.tja` 与 `L2.mp3`。编号为大写 L 加 1 到 12 位正整数，不带前导零。谱面须有 TITLE 或 TITLEJA。目录下同编号的配乐必须唯一，符号链接不参与配对。
+
+用 `/ai 本地` 或面板「点歌曲库 → 本地」查看曲目，按编号或完整曲名点歌即可离线演奏。完整曲名优先选本地，重名时可用 L、O、F 编号指定版本。纯数字编号仍只查官方与自制曲库。聊天或面板上传的文件不会自动加入本地曲库。
+
+单独导入 TJA 时，插件先按谱面完整内容核对本地谱包，再核对缓存里已验证的云端谱面清单。只在来源明确时自动配乐。仅曲名相同或 WAVE 指向同一个文件都不足以匹配。
+
+### 云端点歌
 
 [配乐匹配](library.py)按以下顺序读取可用音源，优先级最高的是本次上传的配乐。
 

@@ -363,7 +363,7 @@ def render_help() -> bytes:
     card = Card()
     card.banner("指令帮助", "/ai help")
     card.title("太鼓 AI 演奏")
-    card.text(57, 235, "查歌  ·  点歌  ·  随机选谱", 30, "#F7DEC8")
+    card.text(57, 235, "点歌自动匹配原曲  ·  /ai 本地  ·  /aiplay L1", 30, "#F7DEC8")
     for y, colour, label, syntax, example in (
         (
             371,

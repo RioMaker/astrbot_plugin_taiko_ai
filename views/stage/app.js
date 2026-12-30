@@ -34,7 +34,7 @@ function matchMusic(refresh = false) {
   if (!ready || !code || code === "示例" || mode === "import" || $("audio").files.length) {
     return showMusic("");
   }
-  showMusic("pending", "正在匹配原曲…", "按云端曲目信息核对游戏缓存与已连接曲库");
+  showMusic("pending", "正在匹配原曲…", code.startsWith("L") ? "正在核对本地谱包" : "按云端曲目信息核对游戏缓存与已连接曲库");
   musicTimer = setTimeout(async () => {
     try {
       const result = await withTimeout(bridge.apiGet("accompaniment", { code, refresh: refresh ? 1 : 0 }), "曲库响应超时");
@@ -68,7 +68,7 @@ function updateControls() {
   $("import").setAttribute("aria-pressed", String(local));
   const file = $("tja").files[0];
   $("tag").textContent = local ? "本地谱面" : selected?.code === "示例" ? "内置练习" :
-    selected ? (selected.code.startsWith("F") ? "自制" : "官方") + "  /  " + selected.code : "等待选曲";
+    selected ? ({ L: "本地", F: "自制", O: "官方" })[selected.code[0]] + "  /  " + selected.code : "等待选曲";
   $("title").textContent = local ? file?.name || "请选择 TJA 或 ZIP" : selected?.title || "从曲库选一首歌";
   $("play").disabled = !ready || running || lookBusy || musicState === "pending" || !(local ? file : selected);
   $("controls").disabled = running;
@@ -77,7 +77,8 @@ function updateControls() {
   $("clear").hidden = !$("audio").files.length;
   $("sound").textContent = $("audio").files.length ? "本次配乐使用 " + $("audio").files[0].name :
     musicState === "found" ? `完整原曲与${sound}将按谱面时间混音。` :
-    local || selected?.code === "示例" ? `未提供配乐时，仅保留${sound}。` :
+    local ? "生成时自动核对同一谱面，手动上传的配乐优先。" :
+    selected?.code === "示例" ? `未提供配乐时，仅保留${sound}。` :
     selected ? `未匹配原曲时仅保留${sound}。` : "选曲后自动核对游戏缓存和已连接曲库，也可上传配乐。";
   for (const el of $("songs").children) el.setAttribute("aria-pressed", String(el.dataset.code === selected?.code));
 }
