@@ -14,6 +14,7 @@ from .. import songbook
 from ..chart import Problem, course_name, parse
 from ..inputs import command
 from ..library import Library, decode_catalog
+from ..performance import Profile
 from ..songbook import Result, SongBook, random_filter
 from .test_library import CATALOG
 
@@ -63,6 +64,37 @@ def test_explicit_play_default_wont_fall_through_to_edit():
     args = command("/aiplay O1748 里 段位=10")
     assert parse(tja, args["course"]).course == "Edit"
     assert args["level"] == "10"
+
+
+@pytest.mark.parametrize(
+    "text,level,song,course",
+    [
+        ("14.5 千本樱", "14.5", "千本樱", "Oni"),
+        ("0.95 Test Song 2 松", "0.95", "Test Song 2", "松"),
+        ("13 42 里", "13", "42", "里"),
+        ("0 示例", "0", "示例", "Oni"),
+        ("15.5", "15.5", "", "Oni"),
+        ("14", None, "14", "Oni"),
+        ("14 里 黄条=18", None, "14", "里"),
+        ("1748 鬼", None, "1748", "鬼"),
+        ("42 段位=0.15", "0.15", "42", "Oni"),
+        ("10 Years Later ai=8", "8", "10 Years Later", "Oni"),
+        ("2000系列", None, "2000系列", "Oni"),
+    ],
+)
+def test_optional_strength_before_song(text, level, song, course):
+    args = command("/aiplay " + text)
+    assert (args.get("level"), args["song"], args["course"]) == (level, song, course)
+
+
+def test_strength_and_other_play_options():
+    args = command("/太鼓演奏 14.5 O1748 里 P2 气球=0 种子=42")
+    assert args["song"] == "O1748" and args["side"] == "P2"
+    assert Profile.read(args) == Profile(14.5, 44.7, 0, 42)
+    assert Profile.read(command("/aiplay ０．１５　示例")).level == 0.15
+    for value in ("15.55", "-1", "14.51"):
+        with pytest.raises(Problem, match="段位"):
+            Profile.read(command(f"/aiplay {value} 千本樱"))
 
 
 @pytest.mark.asyncio
@@ -180,6 +212,7 @@ async def test_admin_gate_applies_before_every_chat_action(chat):
         "/ai random 10",
         "/airandom 松8",
         "/ai play O1748",
+        "/aiplay 14.5 千本樱",
         "/aiplay O1748 里",
         "/太鼓演奏 示例",
         "/太鼓搜 关键词",
@@ -222,6 +255,11 @@ async def test_new_commands_through_astrbot_filters(chat):
         await invoke(cmd, True)
         args = plugin.studio.start.call_args.args[1]
         assert args["song"] == "千本樱" and course_name(args["course"]) == course
+    for cmd in ("/aiplay", "/ai play", "/太鼓演奏", "/taikoai"):
+        await invoke(f"{cmd} 14.5 O1748 里", True)
+        plugin.studio.start.assert_called_with(
+            "chat", {"song": "O1748", "course": "里", "level": "14.5"}, []
+        )
     plugin.songbook = SongBook()
     for cmd in ("/ai random 竹8", "/airandom 竹0"):
         assert "参数超限" in (await invoke(cmd, True))[0].text

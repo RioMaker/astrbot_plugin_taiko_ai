@@ -26,6 +26,7 @@ KEYS = {
     "ai": "level",
     "等级": "level",
     "水平": "level",
+    "实力": "level",
     "level": "level",
     "黄条": "roll",
     "连打": "roll",
@@ -69,6 +70,15 @@ def command(raw):
     # "Easy" inside a multi-word title intact.
     if title and not title[-1].isdecimal() and title[-1].casefold() in ALIASES:
         args.setdefault("course", title.pop())
+    # Leave a lone integer (even with a difficulty) as a song number. An
+    # explicit level= also lets numeric words stay at the start of a title.
+    if title and title[0] == tokens[0] and "level" not in args:
+        first = title[0].replace("．", ".")
+        if (len(title) > 1 or "." in first) and re.fullmatch(
+            r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", first
+        ):
+            args["level"] = first
+            title.pop(0)
     args.setdefault("course", "Oni")
     args["song"] = " ".join(title)
     return args

@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -60,6 +61,11 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
     assert len(host.registered_web_apis) == 11
     await plugin.initialize()
     try:
+        defaults = json.loads((await plugin.defaults()).body)
+        assert defaults["follow_level"] is True
+        assert defaults["roll"] == defaults["balloon"] == 23.3
+        assert len(defaults["scale"]) == 311
+        assert defaults["scale"][290]["hz"] == 44.7
         file = tmp_path / "test.tja"
         file.write_bytes(b"BPM:200\n#START\n1020,\n#END")
         msg = AstrBotMessage()
@@ -70,7 +76,7 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
             Comp.Reply(id=1, chain=[Comp.File(name="test.tja", file=str(file))])
         ]
         event = AstrMessageEvent(
-            "太鼓演奏 段位=15.5",
+            "aiplay 14.5",
             msg,
             PlatformMetadata("aiocqhttp", "test", "test"),
             "session",
@@ -92,6 +98,8 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
         await scheduler._process_stages(event)
         assert len(replies) == 2
         assert "全良" in replies[-1] and "纯鼓声" in replies[-1], replies
+        assert "AI 14.5（超人金合格～达人合格）" in replies[-1]
+        assert config["level"] == 8
         assert ("OurTaikoPlay 原版音效" if player else "OurTaikoPlay 轻量") in replies[
             -1
         ]

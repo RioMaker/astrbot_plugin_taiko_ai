@@ -376,8 +376,8 @@ def render_help() -> bytes:
             537,
             COLOURS["Oni"],
             "演奏",
-            "/aiplay 曲名或编号 [难度]",
-            "/aiplay 千本樱     /aiplay O1748 里",
+            "/aiplay [AI 段位] 曲名或编号 [难度]",
+            "/aiplay 14.5 千本樱     /aiplay O1748 里",
         ),
         (
             703,
@@ -396,7 +396,7 @@ def render_help() -> bytes:
     card.text(
         54,
         835,
-        "演奏默认表鬼。随机只写星级时，从表鬼和里谱中抽一首。",
+        "AI 段位 0–15.5。演奏默认表鬼，随机只写星级时从表鬼和里谱中抽一首。",
         28,
         MUTED,
         width=893,

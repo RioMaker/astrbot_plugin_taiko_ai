@@ -349,7 +349,7 @@ def banner(im, take):
         d,
         31,
         75,
-        f"{c.label}    /    AI {take.profile.level:g} 级    /    BPM {c.bpm:g}",
+        f"{c.label}    /    AI {take.profile.level:g}    /    BPM {c.bpm:g}",
         16,
         anchor="lm",
         stroke=2,
@@ -418,7 +418,7 @@ def summary(scene, take):
         d,
         480,
         127,
-        f"{take.chart.label}     /     AI {take.profile.level:g} 级     /     种子 {take.profile.seed}",
+        f"{take.chart.label}     /     AI {take.profile.level:g}     /     种子 {take.profile.seed}",
         16,
         BLUE,
     )

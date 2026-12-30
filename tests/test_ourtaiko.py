@@ -280,10 +280,16 @@ def test_game_assembly_replay(tmp_path):
         ],
         check=True,
     )
-    for level, expected in [(0, (0, 0, 54)), (9.5, (34, 15, 5)), (15.5, (54, 0, 0))]:
+    for level, expected in [
+        (0, (0, 0, 54)),
+        (0.95, (35, 17, 2)),
+        (9.5, (52, 2, 0)),
+        (14.5, (54, 0, 0)),
+        (15.5, (54, 0, 0)),
+    ]:
         for data in [(ASSETS / "demo.tja").read_bytes(), TJA]:
             chart = parse(data, "Oni", "M", "P2" if data == TJA else "auto")
-            take = perform(chart, Profile(level))
+            take = perform(chart, Profile.read({"level": level}))
             for fps in (30, 60):
                 args = request(take, 1.5, fps, math.ceil((chart.duration + 2.15) * fps))
                 result = subprocess.run(
@@ -300,12 +306,16 @@ def test_game_assembly_replay(tmp_path):
                 s = take.final
                 if data != TJA:
                     assert (s.good, s.ok, s.miss) == expected
+                    if level == 0.95:
+                        assert s.best == 41
                     if level == 9.5:
                         assert (
-                            s.points == 772830
-                            and s.balloon_hits == 29
+                            s.points == 984360
+                            and s.balloon_hits == 26
                             and s.rolls == 55
                         )
+                    if level == 14.5:
+                        assert (s.points, s.rolls, s.balloon_hits) == (1008480, 99, 39)
                 elif level == 15.5:
                     assert s.good == 5
 
@@ -342,11 +352,13 @@ def test_local_native_capture(tmp_path):
         },
         tmp_path,
     )
-    take = perform(parse((ASSETS / "demo.tja").read_bytes()), Profile(9.5))
+    take = perform(
+        parse((ASSETS / "demo.tja").read_bytes()), Profile.read({"level": 9.5})
+    )
     out = tmp_path / "capture.mp4"
     length = media.render(take, out, fps=30, player=player)
-    assert take.game_score is not None and take.final.points == 772830
-    assert (take.final.good, take.final.ok, take.final.miss) == (34, 15, 5)
+    assert take.game_score is not None and take.final.points == 984360
+    assert (take.final.good, take.final.ok, take.final.miss) == (52, 2, 0)
     frames = subprocess.run(
         [
             media.ffmpeg(),

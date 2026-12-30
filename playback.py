@@ -796,7 +796,9 @@ def preview(look, theme, level=8):
     from .performance import ASSETS, Profile, perform
 
     demo = perform(
-        parse((ASSETS / "demo.tja").read_bytes()), Profile(level), arcade=True
+        parse((ASSETS / "demo.tja").read_bytes()),
+        Profile.read({"level": level}),
+        arcade=True,
     )
     image = Playback(demo, theme, look).frame(2.07)
     buf = BytesIO()

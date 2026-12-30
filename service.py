@@ -162,7 +162,7 @@ class Studio:
             raise Problem("当前有演奏正在生成，请稍后再试。")
         self.start_cleanup()
         self.prune()
-        profile = Profile.read({**self.config, **args})
+        profile = Profile.read(args, self.config)
         fps = self.fps()
         side = str(args.get("side", "auto"))
         if side not in ("auto", "P1", "P2"):

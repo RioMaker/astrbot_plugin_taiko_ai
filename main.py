@@ -19,6 +19,7 @@ from .inputs import LIMITS, command, split_command, suffix, validate
 from .library import save
 from .ourtaiko import LIGHT, player_path
 from .performance import Profile
+from .ranks import panel_scale
 from .service import UPLOAD_CACHE, Studio
 from .songbook import AXES, SongBook, is_number
 from .songcard import render_card, render_help
@@ -26,8 +27,9 @@ from .songcard import render_card, render_help
 NAME = "astrbot_plugin_taiko_ai"
 HELP = """太鼓 AI 演奏
 /ai 千本樱    /ai O1748 里
-/aiplay 千本樱    /aiplay O1748 里
+/aiplay 14.5 千本樱    /aiplay O1748 里
 /airandom 10    /ai random 松8
+曲名前可加 AI 段位（0～15.5，步长 0.05），省略时使用默认段位。
 演奏默认表鬼。随机只写星级时，从表鬼和里谱中抽一首。
 梅（简单）1–5，竹（一般）1–7，松（困难）1–8，鬼与里 1–10。
 曲库与五维数据来自 OurTaikoNET，感谢 OurTaikoPlay、TaikoLab 和各位谱师。"""
@@ -211,7 +213,7 @@ class TaikoAI(Star):
     )
     @chat_access
     async def cmd_play(self, event: AstrMessageEvent):
-        """输入 /aiplay 曲名或编号 [难度]，默认表鬼。"""
+        """输入 /aiplay [AI 段位] 曲名或编号 [难度]，默认表鬼。"""
         async for reply in self._play(event, event.message_str):
             yield reply
 
@@ -268,7 +270,9 @@ class TaikoAI(Star):
             warning = str(exc)
         return json_response(
             {
-                **asdict(Profile.read(cfg)),
+                **asdict(Profile.read({}, cfg)),
+                "follow_level": cfg.get("follow_level", True),
+                "scale": panel_scale(),
                 "fps": fps,
                 "renderer": self.studio.renderer,
                 "light": self.studio.renderer == LIGHT,

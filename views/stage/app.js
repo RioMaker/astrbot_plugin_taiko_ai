@@ -4,6 +4,7 @@ const courseNames = { Easy: "简单", Normal: "普通", Hard: "困难", Oni: "�
 let mode = "cloud", selected = null, page = 1, queryNo = 0;
 let running = false, job = "", videoUrl = "", previewBytes = 0, ready = false;
 const uploads = new WeakMap();
+const scale = new Map();
 const palettes = {
   "1P": ["#68bfc0", "#f94728", "#f9f0e1"],
   "2P": ["#f94728", "#68bfc0", "#f9f0e1"],
@@ -540,11 +541,20 @@ $("source").onchange = () => search(1);
 $("cloud").onclick = () => { if (!running && mode !== "cloud") choose(null); };
 $("import").onclick = () => { if (!running && mode !== "import") choose(null, "import"); };
 $("demo").onclick = () => choose({ code: "示例", title: "灯火练习场", courses: { Oni: 6 } });
-$("level").oninput = () => {
-  if ($("level").value) $("range").value = $("level").value;
+function updateLevel() {
+  const step = scale.get($("level").valueAsNumber);
+  $("rank").options[0].textContent = step && !step.preset ? step.name : "自定义";
+  $("rank").value = step?.preset ? String(step.level) : "";
+  $("recommended").textContent = step ? "推荐 " + step.hz + " 击/秒" : "每档 0.05";
+  if (step) {
+    $("range").value = step.level;
+    if ($("followLevel").checked) $("roll").value = $("balloon").value = step.hz;
+  }
   updatePlayer();
-};
-$("range").oninput = () => { $("level").value = $("range").value; updatePlayer(); };
+}
+$("level").oninput = $("followLevel").onchange = updateLevel;
+$("range").oninput = $("rank").onchange = e => { $("level").value = e.target.value; updateLevel(); };
+$("roll").oninput = $("balloon").oninput = () => { $("followLevel").checked = false; };
 $("matchAgain").onclick = () => matchMusic(true);
 $("tja").onchange = $("audio").onchange = () => { $("credit").value = ""; matchMusic(); };
 $("clear").onclick = () => { $("audio").value = ""; $("audio").onchange(); };
@@ -568,7 +578,12 @@ try {
   bridge.onContext(theme);
   const defaults = await bridge.apiGet("defaults");
   for (const key of ["level","roll","balloon","seed"]) $(key).value = defaults[key];
-  $("range").value = defaults.level;
+  for (const step of defaults.scale) {
+    scale.set(step.level, step);
+    if (step.preset) $("rank").add(new Option(step.name + " · " + step.level, step.level));
+  }
+  $("followLevel").checked = defaults.follow_level;
+  updateLevel();
   light = defaults.light;
   sound = defaults.sound;
   const classic = defaults.renderer === "内置舞台";

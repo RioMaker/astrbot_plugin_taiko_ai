@@ -26,7 +26,9 @@ from .test_video import make_wave
 
 def demo(level=15.5):
     return perform(
-        parse((ASSETS / "demo.tja").read_bytes()), Profile(level), arcade=True
+        parse((ASSETS / "demo.tja").read_bytes()),
+        Profile.read({"level": level}),
+        arcade=True,
     )
 
 
@@ -73,7 +75,8 @@ async def test_upgraded_studio_has_no_game_dependency(tmp_path, monkeypatch):
             },
         )
         await job.task
-        assert not job.error and LIGHT in job.report and "772,830" in job.report
+        assert not job.error and LIGHT in job.report and "984,360" in job.report
+        assert "AI 9.5（九段金合格）" in job.report
         assert "合成鼓声" in job.report and job.progress == 100
         assert list(studio.folder.iterdir()) == [job.path]
         decoded = await asyncio.to_thread(
@@ -102,7 +105,14 @@ async def test_upgraded_studio_has_no_game_dependency(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("level", "points", "best"), [(0, 0, 0), (9.5, 772830, 11), (15.5, 1003080, 54)]
+    ("level", "points", "best"),
+    [
+        (0, 0, 0),
+        (0.95, 806870, 41),
+        (9.5, 984360, 54),
+        (14.5, 1008480, 54),
+        (15.5, 1011380, 54),
+    ],
 )
 def test_practice_matches_native_reference(level, points, best):
     take = demo(level)

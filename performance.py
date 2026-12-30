@@ -12,8 +12,8 @@ from pathlib import Path
 import numpy as np
 
 from .chart import Chart, Note, Problem, number
+from .ranks import MASTER, TICKS_PER_LEVEL, at_level, rank_name
 
-MASTER = 15.5
 ASSETS = Path(__file__).with_name("assets")
 
 
@@ -25,20 +25,34 @@ class Profile:
     seed: int = 411
 
     @classmethod
-    def read(cls, args):
-        def tenth(k, label, limit):
-            x = number(args.get(k, getattr(cls, k)), label, 0, limit)
+    def read(cls, args, defaults=None):
+        defaults = defaults or {}
+        level = number(
+            args.get("level", defaults.get("level", cls.level)), "段位", 0, MASTER
+        )
+        if not (level * TICKS_PER_LEVEL).is_integer():
+            raise Problem("AI 段位请按 0.05 为一档设置，例如 0.95、8 或 14.5。")
+        recommended = at_level(level).hz if defaults.get("follow_level", True) else None
+
+        def rate(k, label):
+            # Explicit per-song overrides always win, independently for each rate.
+            base = (
+                defaults.get(k, getattr(cls, k)) if recommended is None else recommended
+            )
+            x = number(args.get(k, base), label, 0, 60)
             if x != round(x, 1):
                 raise Problem(f"{label}请保留一位小数。")
             return x
 
-        seed = number(args.get("seed", 411), "种子", 0, 2147483647)
+        seed = number(
+            args.get("seed", defaults.get("seed", cls.seed)), "种子", 0, 2147483647
+        )
         if not seed.is_integer():
             raise Problem("种子必须是整数。")
         return cls(
-            tenth("level", "段位", MASTER),
-            tenth("roll", "黄条秒速", 60),
-            tenth("balloon", "气球秒速", 60),
+            level,
+            rate("roll", "黄条秒速"),
+            rate("balloon", "气球秒速"),
             int(seed),
         )
 
@@ -48,7 +62,7 @@ class Profile:
 
 
 class Sequence:
-    """The seeded System.Random sequence used by TaikoLab 3.1."""
+    """The seeded System.Random sequence used by TaikoLab."""
 
     MOD = 2147483647
 
@@ -139,19 +153,15 @@ def timing(profile, notes):
         return
     rng = Sequence(profile.seed)
     sent = -math.inf
-    strength = 1.5 * math.log(level / (MASTER - level)) + 0.2 * (level - 7.75)
+    curve = at_level(level)
     for n, d in zip(taps, difficulty(taps)):
-        s = strength - 0.42 * (d - 9)
-        good = 1 / (1 + math.exp(-s - 0.35))
-        hit = 1 / (1 + math.exp(-s - 2.4))
+        good, hit = curve.chances(d)
         chance, direction, size = rng.draw(), rng.draw(), rng.draw()
         if chance >= hit or sent + 0.019 > n.time + 0.061:
             yield n, None
             continue
         error = (
-            0.011 * size * (1 - level / MASTER)
-            if chance < good
-            else 0.046 + 0.012 * size
+            0.011 * size * curve.timing_scale if chance < good else 0.046 + 0.012 * size
         )
         early = n.time - error
         when = early if direction < 0.5 and early >= sent + 0.019 else n.time + error
@@ -288,7 +298,8 @@ class Take:
     def describe(self):
         s = self.final
         return (
-            f"{self.chart.title} · {self.chart.label} · AI {self.profile.level:g}\n"
+            f"{self.chart.title} · {self.chart.label} · AI {self.profile.level:g}"
+            f"（{rank_name(self.profile.level)}）\n"
             f"{s.grade}  {s.points:,} 分  准确率 {s.accuracy:.2%}\n"
             f"良 {s.good}  可 {s.ok}  不可 {s.miss}  最大连击 {s.best}\n"
             f"黄条 {s.rolls} 击  气球 {s.balloon_hits} 击  击破 {s.popped}/{self.balloons}\n{self.comment}"
@@ -299,12 +310,15 @@ def perform(chart: Chart, profile: Profile, *, arcade=False) -> Take:
     hits = []
     red_times = []
     taps = balloons = 0
+    # OurTaikoPlay resolves a skipped note only when its Bad window expires.
+    # In a dense passage the next strike can still extend the current combo.
+    bad_window = 0.125125 if chart.course in ("Easy", "Normal") else 0.108441665649414
     for note, when in timing(profile, chart.notes):
         taps += 1
         if note.kind in (1, 3):
             red_times.append(note.time)
         if when is None:
-            hits.append(Hit(note.time, note, "不可"))
+            hits.append(Hit(note.time + (bad_window if arcade else 0), note, "不可"))
         else:
             hits.append(
                 Hit(when, note, "良" if abs(when - note.time) <= 0.025 else "可")
@@ -312,7 +326,7 @@ def perform(chart: Chart, profile: Profile, *, arcade=False) -> Take:
     # OurTaikoPlay judges a pending same-colour tap before a long note. All
     # long hits here use the drum centre, so only a red tap can claim one.
     # Round each course's Bad window up to the next millisecond.
-    guard = 0.126 if chart.course in ("Easy", "Normal") else 0.109
+    guard = math.ceil(bad_window * 1000) / 1000
     for n in chart.notes:
         if n.tap:
             continue
