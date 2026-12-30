@@ -6,6 +6,7 @@ import math
 import shutil
 import subprocess
 import time
+import wave
 from contextlib import nullcontext
 from functools import lru_cache
 from pathlib import Path
@@ -131,15 +132,40 @@ def decode_audio(source: Path, dest: Path, duration, delay=0):
     return credit
 
 
+def tja_sample(path):
+    """The TJA generator ships peak-matched mono PCM with its natural tail."""
+    try:
+        with wave.open(str(path), "rb") as wav:
+            if (
+                wav.getparams()[:3] != (1, 2, RATE)
+                or not 0 < wav.getnframes() <= 2 * RATE
+            ):
+                raise ValueError
+            data = wav.readframes(wav.getnframes())
+            if len(data) != 2 * wav.getnframes() or not any(data):
+                raise ValueError
+            return np.frombuffer(data, "<i2").astype(np.float32) / 32768
+    except (EOFError, OSError, ValueError, wave.Error) as exc:
+        raise Problem(
+            f"TJA 鼓声 {path.name} 需为不超过 2 秒的 44.1 kHz 单声道 16 位 PCM。"
+        ) from exc
+
+
 def theme_sounds(theme, folder):
     if not theme or "don" not in theme.paths:
         return None
     sounds = {}
     for blue, key in enumerate(("don", "ka")):
+        if theme.paths[key].suffix == ".wav":
+            pcm = tja_sample(theme.paths[key])
+            sounds[blue, False] = pcm * 0.28
+            sounds[blue, True] = pcm * 0.38
+            continue
         sample_path = folder / f"{key}.pcm"
         decode_audio(theme.paths[key], sample_path, 1)
         stereo = np.fromfile(sample_path, "<i2").reshape(-1, 2)
-        sounds[blue] = stereo.mean(axis=1, dtype=np.float32) * (0.72 / 32768)
+        samples = stereo.mean(axis=1, dtype=np.float32) * (0.72 / 32768)
+        sounds[blue, False] = sounds[blue, True] = samples
         sample_path.unlink()
     return sounds
 
@@ -150,11 +176,8 @@ def strikes_for(take, lead, samples):
         if h.verdict == "不可":
             continue
         blue = h.note.kind in (2, 4)
-        sample = (
-            samples[blue]
-            if samples
-            else sound(blue, h.note.kind in (3, 4, 6, 9) or h.verdict == "击破")
-        )
+        large = h.note.kind in (3, 4, 6, 9) or h.verdict == "击破"
+        sample = samples[blue, large] if samples else sound(blue, large)
         strikes.append((round((lead + h.time) * RATE), sample))
     return strikes
 

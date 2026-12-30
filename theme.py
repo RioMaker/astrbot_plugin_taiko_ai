@@ -9,11 +9,13 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from . import tja_art
 from .chart import Problem
 from .single import PLAY, RESULT
 from .stage import W
 
 BUNDLED = Path(__file__).resolve().parent / "assets" / "ourtaiko"
+TJA_PLUGIN = Path(__file__).resolve().parents[1] / "astrbot_plugin_tja_generator"
 
 # Source sheet coordinates are in the 1920 x 1080 design space.
 STRIPS = {
@@ -110,24 +112,41 @@ class Theme:
     @classmethod
     def read(cls, config):
         custom = str(config.get("theme_dir", "")).strip()
+        tja = str(config.get("tja_assets_dir") or "").strip()
         try:
-            if not custom:
-                if not BUNDLED.is_dir():
-                    return cls()
-                return cls._from_folder(BUNDLED)
-            return cls._from_folder(Path(custom).expanduser())
+            base = Path(custom).expanduser() if custom else BUNDLED
+            theme = cls._from_folder(base) if custom or base.is_dir() else cls()
+            if tja == "auto":
+                source = TJA_PLUGIN / "assets"
+                # Automatic discovery never replaces a hand-picked note skin or kit.
+                if (
+                    not {"atlas", "badge", "target", "difficulty"}.intersection(
+                        theme.paths
+                    )
+                    and (source / tja_art.FILES["tja_disc"]).is_file()
+                ):
+                    theme.paths = cls._from_folder(source, tja=True).paths | theme.paths
+            elif tja:
+                theme.paths.update(
+                    cls._from_folder(Path(tja).expanduser(), tja=True).paths
+                )
+            return theme
         except (OSError, RuntimeError) as exc:
             raise Problem("无法读取轻量主题素材，请检查目录路径和读取权限。") from exc
 
     @classmethod
-    def _from_folder(cls, root):
+    def _from_folder(cls, root, *, tja=False):
         if not root.is_absolute() or not root.is_dir():
             raise Problem("请填写轻量主题素材目录的绝对路径，或留空使用内置祭典画面。")
         root = root.resolve()
-        if (root / "Assets/OurTaiko").is_dir():
+        if tja:
+            if (root / "assets").is_dir():
+                root = root / "assets"
+        elif (root / "Assets/OurTaiko").is_dir():
             root = root / "Assets/OurTaiko"
         paths = {}
-        for key, name in FILES.items():
+        files = tja_art.FILES if tja else FILES
+        for key, name in files.items():
             path = root / name
             if not path.is_file():
                 continue
@@ -146,10 +165,20 @@ class Theme:
                 ".png": b"\x89PNG\r\n\x1a\n",
                 ".otanim": b"OTAN\x01\x00",
                 ".ogg": b"OggS",
+                ".wav": b"RIFF",
+                ".ttf": b"\x00\x01\x00\x00",
             }
             if not head.startswith(magic[path.suffix]):
                 raise Problem(f"轻量主题素材格式不正确，请检查 {name}。")
             paths[key] = path
+        if tja:
+            if "tja_disc" not in paths:
+                raise Problem(
+                    "未找到 TJA 音符底图，请指定太鼓谱面生成器或其 assets 目录。"
+                )
+            if ("don" in paths) != ("ka" in paths):
+                raise Problem("TJA 鼓声需同时提供 hit-sounds/don.wav 和 ka.wav。")
+            return cls(paths)
         if (
             not paths
             and (root.parent / "Scenes/Play/Play.Single.unity").is_file()
@@ -167,6 +196,8 @@ class Theme:
 
     @property
     def sound(self):
+        if "don" in self.paths and self.paths["don"].suffix == ".wav":
+            return "TJA 咚咔采样"
         return "主题鼓声" if "don" in self.paths else "合成鼓声"
 
     def load(self, clear):
@@ -193,6 +224,8 @@ class Theme:
             ("fuji_clear", tuple(map(round, RESULT["Fuji"][2:]))),
             ("atlas", None),
         ):
+            if "tja_disc" in self.paths and key in ("atlas", "target"):
+                continue
             if not clear and (
                 key in ("fuji_clear", "sky_clear") or key.startswith("cloudclear_")
             ):
@@ -251,6 +284,8 @@ class Theme:
                 raise Problem(
                     f"无法加载轻量主题的 {path.name}，请核对素材或清空主题目录设置。"
                 ) from exc
+        if "tja_disc" in self.paths:
+            tja_art.load(self.paths, layers)
         return layers
 
 

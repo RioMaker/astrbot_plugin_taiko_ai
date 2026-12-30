@@ -29,6 +29,11 @@ def main(argv=None):
     parser.add_argument(
         "--theme", type=Path, help="本地主题目录或 OurTaikoPlay 源码工程"
     )
+    parser.add_argument(
+        "--tja-assets",
+        type=Path,
+        help="太鼓谱面生成器目录或其 assets，可与 --theme 共用",
+    )
     parser.add_argument("--course", default="auto", help="难度，默认优先鬼")
     parser.add_argument(
         "--side", choices=("auto", "P1", "P2"), default="auto", help="谱面轨道"
@@ -60,7 +65,14 @@ def main(argv=None):
                 args.side,
             )
         theme = Theme.read(
-            {"theme_dir": str(args.theme.expanduser().resolve())} if args.theme else {}
+            {
+                key: str(path.expanduser().resolve())
+                for key, path in (
+                    ("theme_dir", args.theme),
+                    ("tja_assets_dir", args.tja_assets),
+                )
+                if path
+            }
         )
         if args.theme and not theme.paths:
             print("源码目录中没有可用的主题素材，将使用随包的单人布局与内置画面。")

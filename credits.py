@@ -58,6 +58,8 @@ def stamp(
         )
     if theme:
         line = "画面 OurTaikoPlay · 太鼓 AI"
+        if "tja_disc" in theme.paths:
+            line = "OurTaikoPlay · TJA · 太鼓 AI"
     lines = [line]
     fallback = "音乐  本地曲库" if matched else "音乐  用户上传"
     if music:
@@ -83,8 +85,10 @@ def stamp(
         )
         if "stamp0" in theme.paths and "player" not in theme.paths:
             lines.append("OurTaikoPlay · Multi / Rating · GPL-3.0")
-        elif theme.paths:
+        elif theme.paths and "tja_disc" not in theme.paths:
             lines.append("主题素材 OurTaikoPlay / YataiDON")
+        if "tja_disc" in theme.paths:
+            lines.append("TJA · astrbot_plugin_tja_generator (Rio)")
     if native:
         lines.append("舞台来源 OurTaikoPlay · YataiDON (Yono / Yonokid) · PyTaikoGreen")
     return path, " | ".join(lines)

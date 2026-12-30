@@ -32,6 +32,10 @@
 
 2026-12-30，轻量渲染器增加了对同一版本中项目自绘素材的支持。单人判定栏使用 `Art/game/judge_counter/` 中的面板、条形底图和良率符号。面板来源见[导入清单的说明](https://github.com/OurTaiko/OurTaikoPlay/blob/433179a681286d4b55deee01ee8177a4b70b57bb/Documentation/ImportedAssets.json)。[联机演奏](https://github.com/OurTaiko/OurTaikoPlay/blob/433179a681286d4b55deee01ee8177a4b70b57bb/Assets/OurTaiko/Art/multi/PROVENANCE.md)的房间背景、贴图表情、皇冠和[谱面评价](https://github.com/OurTaiko/OurTaikoPlay/blob/433179a681286d4b55deee01ee8177a4b70b57bb/Assets/OurTaiko/Art/rating/PROVENANCE.md)的表情按 GPL-3.0 提供，原绘图代码为上游的 `Documentation/multi-art.swift` 和 `Documentation/rating-art.swift`。插件将图层适配到单人画面，按节拍和击打时间计算二维动作。原文件从主题目录按需读取，不随标准安装包分发。
 
+## 可选的 TJA 预览素材
+
+2026-12-30，[轻量演奏适配代码](../../tja_art.py)对照 Rio 的[太鼓谱面生成器 0.22.4](https://github.com/RioMaker/astrbot_plugin_tja_generator)（本机提交 `22378af9`）的 `video.py`，将红蓝音符、判定圈、长条和难度牌用于单人演奏与结算。生成器的 `assets/ourtaiko-play/disc.png` 来自 [OurTaikoPlay 联机美术](https://github.com/OurTaiko/OurTaikoPlay/tree/676f0f76451932cdd5503e340f6b1f7e9138ab13/Assets/OurTaiko/Art/multi)，按 GPL-3.0 提供。资源圆体遵循 SIL OFL 1.1。图标与鼓声从本机读取，参见生成器随附的 `assets/ourtaiko-play/README.md`、`assets/resource-han-rounded/LICENSE.txt` 和 `assets/hit-sounds/README.md`。上述外部文件不随本插件打包。
+
 ## 重新生成
 
 开发者在 macOS 插件根目录执行以下命令即可重新生成本目录中的 PNG。这些 PNG 可直接随插件加载，无需执行脚本或访问网络。

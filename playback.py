@@ -9,6 +9,7 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageOps
 
+from . import tja_art
 from .appearance import normalize
 from .chart import COURSES
 from .festival import (
@@ -175,10 +176,18 @@ def flash_drum(im, x, y, press):
 
 def left_panel(take, look, layers):
     p = Art(EDGE, PANEL_HEIGHT)
-    p.gradient(0, 130, "#9e0d16", "#ff9870")
-    for y in range(12, 137, 33):
-        for x in range(12, 256, 42):
-            flower(p, x + 18 * (y // 33 % 2), y, 11, "#bc282b", "#ea644e")
+    if "tja" in layers:
+        p.gradient(0, PANEL_HEIGHT, "#e65b35", "#f0a373")
+        for x in range(12, EDGE + 50, 24):
+            p.poly(
+                [(x, 0), (x + 9, 0), (x - 39, PANEL_HEIGHT), (x - 48, PANEL_HEIGHT)],
+                "#eb8255",
+            )
+    else:
+        p.gradient(0, 130, "#9e0d16", "#ff9870")
+        for y in range(12, 137, 33):
+            for x in range(12, 256, 42):
+                flower(p, x + 18 * (y // 33 % 2), y, 11, "#bc282b", "#ea644e")
     p.box(-18, -11, 170, 45, "#72101c", 14)
     p.box(244, 0, 3, 130, INK)
     if "cover" in layers:
@@ -188,7 +197,8 @@ def left_panel(take, look, layers):
     chart = take.chart
     idx = COURSES.index(chart.course)
     tone = ("#d02f29", "#76a134", "#1e8abd", "#ae2973", "#633fb2")[idx]
-    if "badge" not in layers:
+    tja_badge = tja_art.difficulty(p, layers, chart, 35, 59, 44)
+    if not tja_badge and "badge" not in layers:
         p.oval(52, 60, 24, 23, IVORY, INK, 2.8)
         p.oval(52, 60, 21, 20, tone, INK, 1)
         for sign in (-1, 1):
@@ -199,11 +209,12 @@ def left_panel(take, look, layers):
                 2,
             )
         p.text(52, 60, ("梅", "竹", "松", "鬼", "里")[idx], 22, WHITE, 2)
-    p.text(106, 58, f"★{chart.stars:g}", 16, IVORY, 2)
+    if not tja_badge:
+        p.text(106, 58, f"★{chart.stars:g}", 16, IVORY, 2)
     if chart.side or chart.branch:
         p.text(104, 75, chart.side or chart.branch, 10, WHITE, 1, width=72)
     tile = p.finish()
-    if "badge" in layers:
+    if not tja_badge and "badge" in layers:
         x, y = centre(PLAY["Difficulty"])
         paste(tile, layers["badge"][idx], x, y - TOP)
     nameplate = plate(look, take.profile.level)
@@ -227,11 +238,20 @@ def lane_strip(fever):
     return panel
 
 
-def song_title(chart):
+def song_title(chart, layers):
     tile = Image.new("RGBA", (450, 80))
     x, y, w, h = PLAY["SongTitle"]
     d = ImageDraw.Draw(tile)
-    label(d, 439, y + h / 2, chart.title, 31, WHITE, "rm", 4, width=425)
+    if "tja_font" in layers:
+        title = tja_art.title(layers, chart.title, 425)
+        title = title.resize(
+            (title.width // 2, title.height // 2), Image.Resampling.LANCZOS
+        )
+        tile.alpha_composite(
+            title, (445 - title.width, round(y + h / 2 - title.height / 2))
+        )
+    else:
+        label(d, 439, y + h / 2, chart.title, 31, WHITE, "rm", 4, width=425)
     label(
         d,
         439,
@@ -366,7 +386,7 @@ class Playback(Timeline):
         chart = take.chart
         self.layers = theme.load(take.final.soul >= take.clear_at)
         self.base = base_frame(self.layers)
-        self.title, self.title_location = song_title(take.chart)
+        self.title, self.title_location = song_title(take.chart, self.layers)
         self.credit = None
         self.panel = left_panel(take, look, self.layers)
         self.look = look
@@ -534,10 +554,12 @@ class Playback(Timeline):
             kind = note.kind
             if not note.tap:
                 right = min(W + 50, round(X + (note.end - t) * v))
-                if note.balloon:
+                if note.balloon and "tja" not in self.layers:
                     right = x + 22
                 strip = self.layers.get(("roll", kind))
-                if strip:
+                if "tja" in self.layers:
+                    tja_art.roll(d, x, Y, right, note)
+                elif strip:
                     body, tail = strip
                     if right > x:
                         length = right - x
@@ -559,19 +581,22 @@ class Playback(Timeline):
                     d.line((x, Y - r + 5, right, Y - r + 5), IVORY, 2)
                 if not note.balloon:
                     d.line((x, 254, right, 254), INK, 4)
-            opened = expression in ("open", "angry") or (
-                kind in BIG and expression == "rest"
-            )
-            alt = opened != (kind in BIG)
-            icon = self.layers.get(("angry", kind)) if expression == "angry" else None
-            if alt:
-                icon = icon or self.layers.get(("alt", kind))
-            icon = (
-                icon
-                or self.layers.get(kind)
-                or token(kind, opened, expression == "angry")
-            )
-            paste(im, icon, x, Y)
+            if note.tap or "tja" not in self.layers:
+                opened = expression in ("open", "angry") or (
+                    kind in BIG and expression == "rest"
+                )
+                alt = opened != (kind in BIG)
+                icon = (
+                    self.layers.get(("angry", kind)) if expression == "angry" else None
+                )
+                if alt:
+                    icon = icon or self.layers.get(("alt", kind))
+                icon = (
+                    icon
+                    or self.layers.get(kind)
+                    or token(kind, opened, expression == "angry")
+                )
+                paste(im, icon, x, Y)
             word = self.words[id(note)]
             if x + 20 <= prev_x:
                 if "moji" in self.layers:

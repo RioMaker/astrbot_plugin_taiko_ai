@@ -7,6 +7,7 @@ from functools import lru_cache
 
 from PIL import Image, ImageDraw, ImageOps
 
+from . import tja_art
 from .chart import COURSES
 from .festival import GOLD, INK, IVORY, RED, WHITE, Art, flower, ui_tile
 from .hud import digits, lettering, medal, meter, plate, sprite
@@ -223,12 +224,31 @@ def panel(take, look, layers):
     if not layer("result_header", (0, 0, W, 88)):
         p.box(0, 0, W, 85, "#e5b43d")
         p.box(0, 0, W, 82, "#fffdfa")
-        for x in (30, 924):
-            flower(p, x, 50, 17, "#ff9965", GOLD)
-            flower(p, x + 19, 26, 8, GOLD, WHITE)
-    p.text(*centre(RESULT["SongTitle"]), take.chart.title, 31, WHITE, 3.2, width=774)
+        if "tja" in layers:
+            for i, kind in enumerate((1, 1, 2)):
+                icon = layers[kind].resize((48, 48), Image.Resampling.LANCZOS)
+                for x in (24 + i * 25, W - 24 - i * 25):
+                    p.image.alpha_composite(icon, (x * p.s - 24, 42 * p.s - 24))
+        else:
+            for x in (30, 924):
+                flower(p, x, 50, 17, "#ff9965", GOLD)
+                flower(p, x + 19, 26, 8, GOLD, WHITE)
+    if "tja_font" in layers:
+        title = tja_art.title(layers, take.chart.title, 774)
+        tx, ty = centre(RESULT["SongTitle"])
+        p.image.alpha_composite(
+            title,
+            (round(tx * p.s - title.width / 2), round(ty * p.s - title.height / 2)),
+        )
+    else:
+        p.text(
+            *centre(RESULT["SongTitle"]), take.chart.title, 31, WHITE, 3.2, width=774
+        )
     idx = COURSES.index(take.chart.course)
-    if "difficulty" not in layers:
+    if "tja_" + take.chart.course.lower() in layers:
+        p.box(20, 87, 120, 44, "#eb8255", 11, INK, 4)
+        tja_art.difficulty(p, layers, take.chart, 42, 102, 26)
+    elif "difficulty" not in layers:
         color = ("#d02f29", "#76a134", "#1e8abd", "#ae2973", "#633fb2")[idx]
         p.box(20, 89, 120, 39, color, 11, INK, 4)
         p.text(80, 103, take.chart.label, 16, WHITE, 1.8, width=102)
