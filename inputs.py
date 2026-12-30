@@ -40,6 +40,7 @@ KEYS = {
     "seed": "seed",
     "轨道": "side",
     "分支": "route",
+    "署名": "credit",
 }
 
 

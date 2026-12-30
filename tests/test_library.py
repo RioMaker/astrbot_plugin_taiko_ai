@@ -175,3 +175,31 @@ async def test_concurrency_and_expiry(tmp_path):
     st.prune()
     assert not st.uploads and not st.jobs and not file.exists()
     await st.close()
+
+
+def test_cache_limits(tmp_path, monkeypatch):
+    from .. import service
+
+    monkeypatch.setattr(service, "VIDEO_CACHE", 10)
+    monkeypatch.setattr(library, "CHART_CACHE", 12)
+    studio = Studio(tmp_path, {})
+    base = tmp_path / "charts"
+    base.mkdir()
+    for n in range(3):
+        key = f"{n:032x}"
+        video = studio.folder / (key + ".mp4")
+        video.write_bytes(b"12345")
+        chart = base / (key + ".tja")
+        chart.write_bytes(b"1234")
+        chart.with_suffix(".json").write_bytes(b"{}")
+        for p in (video, chart):
+            stamp = time.time() - 10 + n
+            os.utime(p, (stamp, stamp))
+        studio.jobs[key] = service.Job("test", video, report="done")
+    library.trim_charts(base)
+    assert len(list(base.iterdir())) == 4
+    assert not (base / ("0" * 32 + ".json")).exists()
+    studio.prune()
+    assert len(studio.jobs) == 2 and "0" * 32 not in studio.jobs
+    assert sum(p.stat().st_size for p in studio.folder.glob("*.mp4")) == 10
+    assert command("/太鼓演奏 示例 署名=测试·练习")["credit"] == "测试·练习"

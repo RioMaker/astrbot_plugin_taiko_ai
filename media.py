@@ -6,7 +6,6 @@ import math
 import shutil
 import subprocess
 import time
-import wave
 from contextlib import nullcontext
 from functools import lru_cache
 from pathlib import Path
@@ -17,6 +16,7 @@ import imageio_ffmpeg
 import numpy as np
 
 from .chart import Problem
+from .credits import audio_tags, stamp
 from .library import AUDIO, MAX_AUDIO
 from .ourtaiko import HEIGHT, WIDTH, capture
 from .performance import Take
@@ -52,12 +52,15 @@ def sound(blue, large):
     return (0.51 if large else 0.39) * y * np.minimum(1, x * 2800)
 
 
-def decode_audio(source: Path, dest: Path, duration):
+def decode_audio(source: Path, dest: Path, duration, delay=0):
     fmt = AUDIO.get(source.suffix.lower())
     if not fmt or not source.is_file() or not 0 < source.stat().st_size <= MAX_AUDIO:
         raise Problem("请选择有效配乐，文件最大 64 MiB。")
     # Force an audio demuxer and an isolated input. A renamed playlist must not be followed.
-    local = dest.with_suffix(source.suffix.lower())
+    local = dest.with_name("decode" + source.suffix.lower())
+    tags = dest.with_suffix(".ffmeta")
+    if source.resolve() == local.resolve():
+        local = dest.with_name("isolated" + source.suffix.lower())
     shutil.copyfile(source, local)
     args = [
         ffmpeg(),
@@ -77,6 +80,8 @@ def decode_audio(source: Path, dest: Path, duration):
         "-map",
         "0:a:0",
         "-vn",
+        "-af",
+        f"aresample={RATE},adelay={delay}S:all=1",
         "-t",
         str(duration),
         "-ac",
@@ -87,6 +92,15 @@ def decode_audio(source: Path, dest: Path, duration):
         "s16le",
         "-y",
         str(dest),
+        "-map_metadata",
+        "0:s:a:0",
+        "-map_metadata",
+        "0",
+        "-map_chapters",
+        "-1",
+        "-f",
+        "ffmetadata",
+        str(tags),
     ]
     try:
         subprocess.run(
@@ -96,22 +110,29 @@ def decode_audio(source: Path, dest: Path, duration):
             timeout=75,
             check=True,
         )
+        with tags.open("rb") as f:
+            credit = audio_tags(f.read(16384))
     except (subprocess.SubprocessError, OSError) as exc:
         raise Problem("配乐解码失败，请检查文件是否完整，或转为 OGG / WAV。") from exc
-    if dest.stat().st_size < 4:
+    finally:
+        local.unlink(missing_ok=True)
+        tags.unlink(missing_ok=True)
+    if dest.stat().st_size < (delay + 1) * 4:
         raise Problem("配乐中没有可用音频。")
+    return credit
 
 
 def mix(take, lead, duration, source, folder):
-    pcm = None
+    # Delay the decoded stream by an exact sample count, then mix in that
+    # same file. No second full-length WAV is needed while encoding.
+    path = folder / "mix.pcm"
+    tags = ""
     start = round((lead + take.chart.offset) * RATE)
     if source:
         if start >= (lead + take.chart.duration) * RATE:
             raise Problem("OFFSET 超过谱面时长，配乐与谱面没有重叠。")
-        raw = folder / "track.pcm"
-        decode_audio(source, raw, duration)
-        pcm = np.memmap(raw, mode="r", dtype="<i2").reshape((-1, 2))
-        if start + len(pcm) <= round(lead * RATE):
+        tags = decode_audio(source, path, duration, start)
+        if path.stat().st_size // 4 <= round(lead * RATE):
             raise Problem("配乐在第一小节前已经结束，请检查 OFFSET。")
     strikes = []
     for h in take.hits:
@@ -123,21 +144,17 @@ def mix(take, lead, duration, source, folder):
         strikes.append((round((lead + h.time) * RATE), sample))
     total = round(duration * RATE)
     stop = round((lead + take.chart.duration + 1) * RATE)
-    path = folder / "mix.wav"
-    with wave.open(str(path), "wb") as wav:
-        wav.setparams((2, 2, RATE, 0, "NONE", ""))
+    with path.open("a+b") as file:
+        file.truncate(total * 4)
+    pcm = np.memmap(path, mode="r+", dtype="<i2", shape=(total, 2))
+    try:
         index = 0
         for lo in range(0, total, RATE):
             hi = min(total, lo + RATE)
             buf = np.zeros((hi - lo, 2), dtype=np.float32)
-            if pcm is not None:
-                a = max(start, lo)
-                b = min(hi, stop, start + len(pcm))
-                if b > a:
-                    fade = np.clip((stop - np.arange(a, b)) / (RATE * 0.45), 0, 1)
-                    buf[a - lo : b - lo] = (
-                        pcm[a - start : b - start] * (0.69 / 32768) * fade[:, None]
-                    )
+            if source and lo < stop:
+                fade = np.clip((stop - np.arange(lo, hi)) / (RATE * 0.45), 0, 1)
+                buf[:] = pcm[lo:hi] * (0.69 / 32768) * fade[:, None]
             while (
                 index < len(strikes)
                 and strikes[index][0] + len(strikes[index][1]) <= lo
@@ -151,8 +168,10 @@ def mix(take, lead, duration, source, folder):
                 b = min(hi, pos + len(sample))
                 if b > a:
                     buf[a - lo : b - lo] += sample[a - pos : b - pos, None]
-            wav.writeframesraw((np.clip(buf, -1, 1) * 32767).astype("<i2").tobytes())
-    return path
+            pcm[lo:hi] = np.clip(buf, -1, 1) * 32767
+    finally:
+        del pcm
+    return path, tags
 
 
 def render(
@@ -164,6 +183,9 @@ def render(
     cancel: Event | None = None,
     *,
     player: Path | None = None,
+    appearance=None,
+    credit="",
+    matched=False,
 ):
     if fps not in (30, 60):
         raise Problem("帧率仅支持 30 或 60。")
@@ -177,11 +199,21 @@ def render(
     if duration > 730:
         raise Problem("视频时长超限，请检查 OFFSET 和延迟。")
     output.parent.mkdir(exist_ok=True, parents=True)
-    with TemporaryDirectory(dir=output.parent) as tmp:
+    with TemporaryDirectory(dir=output.parent, prefix="record-") as tmp:
         folder = Path(tmp)
-        track = mix(take, lead, duration, audio, folder)
+        track, tags = mix(take, lead, duration, audio, folder)
+        music = ""
+        if audio:
+            music = credit or tags or ("本地曲库" if matched else "用户上传")
+        overlay, comment = stamp(folder, size, bool(player), music, matched)
+        base = "vflip" if player else "null"
+        margin = 46 if player else 9
+        filters = (
+            f"[0:v]{base}[base];[base][2:v]overlay=x=W-w-12:y=H-h-{margin}"
+            ":eof_action=repeat[out]"
+        )
         video = folder / "output.mp4"
-        cap = min(14000 if player else 3200, int(365000 / duration) - 140)
+        cap = min(4400 if player else 2700, int(365000 / duration) - 140)
         cmd = [
             ffmpeg(),
             "-nostdin",
@@ -197,21 +229,32 @@ def render(
             str(fps),
             "-i",
             "pipe:0",
+            "-f",
+            "s16le",
+            "-ar",
+            str(RATE),
+            "-ac",
+            "2",
             "-i",
             str(track),
+            "-i",
+            str(overlay),
+            "-filter_complex",
+            filters,
             "-map",
-            "0:v",
+            "[out]",
             "-map",
             "1:a",
-            *(["-vf", "vflip"] if player else []),
+            "-metadata",
+            f"comment={comment}",
             "-c:v",
             "libx264",
             "-threads",
             "3",
             "-preset",
-            "veryfast",
+            "fast",
             "-crf",
-            "16" if player else "19",
+            "21",
             "-maxrate",
             f"{cap}k",
             "-bufsize",
@@ -229,7 +272,9 @@ def render(
         ]
         try:
             source = (
-                capture(player, folder, take, lead, fps, play_frames, cancel)
+                capture(
+                    player, folder, take, lead, fps, play_frames, cancel, appearance
+                )
                 if player
                 else nullcontext()
             )

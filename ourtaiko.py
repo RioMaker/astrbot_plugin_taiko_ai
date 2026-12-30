@@ -190,7 +190,7 @@ class Stream:
 
 
 @contextmanager
-def capture(player, folder, take, lead, fps, frames, cancel):
+def capture(player, folder, take, lead, fps, frames, cancel, appearance=None):
     """One local, authenticated stream per render. Never stage a movie's worth of RGB on disk."""
     if cancel and cancel.is_set():
         raise Problem("演奏已取消。")
@@ -202,6 +202,8 @@ def capture(player, folder, take, lead, fps, frames, cancel):
         server.settimeout(0.25)
         token = secrets.token_hex(32)
         payload = request(take, lead, fps, frames)
+        if appearance:
+            payload["appearance"] = appearance
         payload.update(port=server.getsockname()[1], token=token)
         job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
         # Only the new macOS build advertises a render target independent of
@@ -255,9 +257,17 @@ def capture(player, folder, take, lead, fps, frames, cancel):
                 # The 0.2 player sent a single result frame (newline). New
                 # players stream the entire animated result scene (plus).
                 header = stream.read(bytearray(65), 5)
-                if header[:64] != token.encode() or header[-1:] not in (b"\n", b"+"):
+                if header[:64] != token.encode() or header[-1:] not in (
+                    b"\n",
+                    b"+",
+                    b"*",
+                ):
                     raise Problem("OurTaikoPlay 录制连接校验失败。")
-                stream.animated = header[-1:] == b"+"
+                if appearance and header[-1:] != b"*":
+                    raise Problem(
+                        "录制程序版本过旧，请使用本版源码重新构建以应用小咚装扮。"
+                    )
+                stream.animated = header[-1:] in (b"+", b"*")
                 yield stream
         except ConnectionError as exc:
             raise Problem("OurTaikoPlay 录制连接中断。") from exc

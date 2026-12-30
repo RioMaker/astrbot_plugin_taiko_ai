@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import os
 import random
 from bisect import bisect_left, bisect_right
 from functools import lru_cache
+from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -19,24 +21,52 @@ GOLD = "#ffcf56"
 RED = "#ff644c"
 BLUE = "#51dcf1"
 MINT = "#70f1da"
-FONT = str(ASSETS / "ResourceHanRoundedCN-Heavy.ttf")
+FONT = ASSETS / "TaikoAICompact.ttf"
+GLYPHS = frozenset((ASSETS / "glyphs.txt").read_text("utf-8"))
 
 
 @lru_cache(maxsize=48)
-def font(size):
-    return ImageFont.truetype(FONT, size)
+def font(size, extended=False):
+    if extended:
+        for candidate in (
+            os.environ.get("TAIKO_AI_FONT"),
+            "/System/Library/Fonts/Hiragino Sans GB.ttc",
+            "/System/Library/Fonts/STHeiti Medium.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc",
+            "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+            "/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc",
+            Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/msyhbd.ttc",
+        ):
+            if (
+                candidate
+                and Path(candidate).is_absolute()
+                and Path(candidate).is_file()
+            ):
+                try:
+                    return ImageFont.truetype(str(candidate), size)
+                except OSError:
+                    continue
+    return ImageFont.truetype(str(FONT), size)
+
+
+def fitted(value, size, width=None, fallback=None):
+    extended = any(ord(c) >= 127 and c not in GLYPHS for c in value)
+    face = font(size, extended)
+    if extended and fallback and face.path == str(FONT):
+        value = fallback
+    if width and face.getlength(value) > width:
+        while value and face.getlength(value + "…") > width:
+            value = value[:-1]
+        value += "…"
+    return value, face
 
 
 def label(d, x, y, value, size, fill=PAPER, anchor="mm", stroke=0, width=None):
-    value = str(value)
-    if width and font(size).getlength(value) > width:
-        while value and font(size).getlength(value + "…") > width:
-            value = value[:-1]
-        value += "…"
+    value, face = fitted(str(value), size, width)
     d.text(
         (x, y),
         value,
-        font=font(size),
+        font=face,
         anchor=anchor,
         fill=fill,
         stroke_width=stroke,

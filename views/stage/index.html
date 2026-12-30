@@ -22,7 +22,7 @@
       <h2>演奏成绩</h2>
       <p id="report"></p>
       <div class="row"><button id="preview">播放视频</button><button id="download" class="primary">下载 MP4</button></div>
-      <small id="expiry">视频保留 30 分钟，请及时下载。</small>
+      <small id="expiry">视频最多保留 30 分钟，空间不足时会提前清理。</small>
     </div>
   </section>
   <div class="columns">
@@ -56,23 +56,62 @@
       </div>
       <form id="settings">
         <fieldset id="controls">
-          <div class="line"><label for="course">谱面难度</label><select id="course"></select></div>
-          <div class="line"><label for="level">AI 段位</label><input type="number" id="level" min="0" max="15.5" step=".1" value="8" required></div>
-          <input id="range" type="range" min="0" max="15.5" step=".1" value="8" aria-label="调节 AI 段位">
-          <div class="row scale"><span>0 全不可</span><span>15.5 全良</span></div>
-          <div class="rates">
-            <label>黄条秒速<input type="number" id="roll" value="25" min="0" max="60" step=".1" required></label>
-            <label>气球秒速<input type="number" id="balloon" value="30" min="0" max="60" step=".1" required></label>
+          <div class="tabs" id="panels" role="group" aria-label="演奏与装扮" hidden>
+            <button type="button" id="showSetup" aria-pressed="true" aria-controls="setup">演奏设置</button>
+            <button type="button" id="showLook" aria-pressed="false" aria-controls="look">小咚装扮</button>
           </div>
-          <div class="row upload"><label for="audio">配乐文件（可选）</label><button type="button" id="clear" hidden>移除配乐</button></div>
-          <input id="audio" type="file" accept=".ogg,.opus,.wav,.mp3,.m4a,.flac,.aac">
-          <details>
-            <summary>轨道、分支与随机种子</summary>
-            <div class="line"><label for="side">演奏轨道</label><select id="side"><option value="auto">自动</option><option>P1</option><option>P2</option></select></div>
-            <div class="line"><label for="route">谱面分支</label><select id="route"><option value="auto">跟随段位</option><option value="N">普通</option><option value="E">玄人</option><option value="M">达人</option></select></div>
-            <div class="line"><label for="seed">随机种子</label><input id="seed" type="number" min="0" max="2147483647" value="411" required></div>
-          </details>
-          <small id="sound">自动匹配本地配乐，未匹配时仅保留鼓声。</small>
+          <div id="setup">
+            <div class="line"><label for="course">谱面难度</label><select id="course"></select></div>
+            <div class="line"><label for="level">AI 段位</label><input type="number" id="level" min="0" max="15.5" step=".1" value="8" required></div>
+            <input id="range" type="range" min="0" max="15.5" step=".1" value="8" aria-label="调节 AI 段位">
+            <div class="row scale"><span>0 全不可</span><span>15.5 全良</span></div>
+            <div class="rates">
+              <label>黄条秒速<input type="number" id="roll" value="25" min="0" max="60" step=".1" required></label>
+              <label>气球秒速<input type="number" id="balloon" value="30" min="0" max="60" step=".1" required></label>
+            </div>
+            <div class="row upload"><label for="audio">配乐文件（可选）</label><button type="button" id="clear" hidden>移除配乐</button></div>
+            <input id="audio" type="file" accept=".ogg,.opus,.wav,.mp3,.m4a,.flac,.aac">
+            <div class="row credit">
+              <label for="credit">配乐署名</label>
+              <input type="text" id="credit" maxlength="80" autocomplete="off" placeholder="自动读取作者与曲名，可在此填写">
+            </div>
+            <details>
+              <summary>轨道、分支与随机种子</summary>
+              <div class="line"><label for="side">演奏轨道</label><select id="side"><option value="auto">自动</option><option>P1</option><option>P2</option></select></div>
+              <div class="line"><label for="route">谱面分支</label><select id="route"><option value="auto">跟随段位</option><option value="N">普通</option><option value="E">玄人</option><option value="M">达人</option></select></div>
+              <div class="line"><label for="seed">随机种子</label><input id="seed" type="number" min="0" max="2147483647" value="411" required></div>
+            </details>
+            <small id="sound">自动匹配本地配乐，未匹配时仅保留鼓声。</small>
+          </div>
+          <div id="look" hidden>
+            <div class="row lookHead">
+              <div class="player"><b id="playerName"></b><span id="playerTitle"></span></div>
+              <button type="button" id="refreshLook">重新读取</button>
+            </div>
+            <small id="lookStatus" role="status"></small>
+            <fieldset id="lookFields" disabled hidden>
+              <div class="pair">
+                <label>名称<input id="nickname" maxlength="12" autocomplete="off" placeholder="自动显示 AI 段位"></label>
+                <label>称号<input id="badge" maxlength="20" autocomplete="off" placeholder="留空隐藏称号"></label>
+              </div>
+              <div id="parts" class="pair"></div>
+              <small id="lookHint"></small>
+              <fieldset class="palette">
+                <legend>小咚配色</legend>
+                <div id="palettes"></div>
+                <div class="swatches">
+                  <label><input type="color" id="drum" value="#68bfc0">鼓身</label>
+                  <label><input type="color" id="face" value="#f94728">脸</label>
+                  <label><input type="color" id="rim" value="#f9f0e1">鼓边</label>
+                </div>
+              </fieldset>
+              <div class="row lookActions">
+                <button type="button" id="resetLook">恢复初始</button>
+                <button type="button" id="saveLook">存为插件默认</button>
+              </div>
+              <small id="saveStatus" role="status">修改只在当前页面生效。保存后，聊天和面板都使用这套默认装扮。</small>
+            </fieldset>
+          </div>
           <button id="play" class="primary" disabled>生成演奏视频</button>
         </fieldset>
       </form>

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import shutil
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -11,6 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
+from .appearance import current, for_player, normalize, plain
 from .chart import Problem, parse
 from .inputs import get_attachment, prepare
 from .library import Library
@@ -19,6 +21,8 @@ from .ourtaiko import player_path
 from .performance import ASSETS, Profile, perform
 
 RETENTION = 1800
+VIDEO_CACHE = 96 << 20
+UPLOAD_CACHE = 128 << 20
 LOG = logging.getLogger(__name__)
 
 
@@ -47,6 +51,7 @@ class Studio:
         self.folder.mkdir(exist_ok=True, parents=True)
         (self.root / "audio").mkdir(exist_ok=True)
         self.uploads = {}
+        self.appearance = current(self.root)
         self.jobs = {}
         self.active = None
         self.reaper = None
@@ -56,22 +61,44 @@ class Studio:
         cutoff = time.time() - RETENTION
         if self.active:
             return
-        for p in self.folder.iterdir():
-            if p.is_file() and p.stat().st_mtime < cutoff:
-                p.unlink(missing_ok=True)
+        videos = []
+        for path in self.folder.iterdir():
+            if path.is_symlink():
+                continue
+            stat = path.stat()
+            if path.is_file():
+                if stat.st_mtime < cutoff:
+                    path.unlink(missing_ok=True)
+                elif path.suffix == ".mp4":
+                    videos.append((stat.st_mtime_ns, path, stat.st_size))
+            elif path.name.startswith("record-") and stat.st_mtime < cutoff:
+                # An interrupted capture can leave a large PCM file behind.
+                shutil.rmtree(path)
+        used = 0
+        for index, (_, path, size) in enumerate(sorted(videos, reverse=True)):
+            used += size
+            if index >= 12 or used > VIDEO_CACHE:
+                path.unlink(missing_ok=True)
         self.uploads = {k: v for k, v in self.uploads.items() if v[1].is_file()}
         for key, job in list(self.jobs.items()):
-            if job.created < cutoff or len(self.jobs) > 12:
+            if (
+                job.created < cutoff
+                or len(self.jobs) > 12
+                or (job.report and not job.path.exists())
+            ):
                 job.path.unlink(missing_ok=True)
                 del self.jobs[key]
+
+    def try_prune(self):
+        try:
+            self.prune()
+        except OSError:
+            LOG.warning("无法清理过期演奏文件", exc_info=True)
 
     async def _cleanup(self):
         while True:
             await asyncio.sleep(120)
-            try:
-                self.prune()
-            except OSError:
-                LOG.warning("无法清理过期演奏文件", exc_info=True)
+            self.try_prune()
 
     def start_cleanup(self):
         if self.reaper is None:
@@ -112,6 +139,8 @@ class Studio:
         title = args.get("song", "")
         if not isinstance(title, str) or len(title) > 128:
             raise Problem("请输入有效的曲名或编号。")
+        credit = plain(args.get("credit", ""), "配乐署名", 80)
+        look = normalize(args.get("appearance", self.appearance))
         keys = args.get("files", [])
         if not isinstance(keys, list) or len(keys) + len(attachments) > 2:
             raise Problem("只可提交一份谱面和一份配乐。")
@@ -133,19 +162,37 @@ class Studio:
                 fps,
                 files,
                 attachments,
+                credit,
+                look,
             )
         )
         return token, job
 
     async def _run(
-        self, job, title, profile, course, route, side, fps, files, attachments
+        self,
+        job,
+        title,
+        profile,
+        course,
+        route,
+        side,
+        fps,
+        files,
+        attachments,
+        credit,
+        look,
     ):
         try:
-            with TemporaryDirectory(dir=self.folder) as tmp:
+            with TemporaryDirectory(dir=self.folder, prefix="record-") as tmp:
                 folder = Path(tmp)
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
                 player = player_path(self.config, self.root)
+                appearance = None
+                if player:
+                    appearance = await asyncio.to_thread(
+                        for_player, self.config, player, look
+                    )
                 for i, component in enumerate(attachments):
                     files.append(await get_attachment(component, folder, i))
                 data, audio = await asyncio.to_thread(prepare, files, folder)
@@ -182,6 +229,9 @@ class Studio:
                     job.update,
                     job.stop,
                     player=player,
+                    appearance=appearance,
+                    credit=credit,
+                    matched=matched,
                 )
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
@@ -200,6 +250,7 @@ class Studio:
             job.created = time.time()
             if not job.report:
                 job.path.unlink(missing_ok=True)
+            self.try_prune()
 
     async def close(self):
         if self.reaper:

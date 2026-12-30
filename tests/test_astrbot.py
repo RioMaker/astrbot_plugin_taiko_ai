@@ -57,7 +57,7 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
     host = Host()
     monkeypatch.setattr(StarTools, "get_data_dir", lambda _name: tmp_path)
     plugin = TaikoAI(host, config)
-    assert len(host.registered_web_apis) == 8
+    assert len(host.registered_web_apis) == 9
     await plugin.initialize()
     try:
         file = tmp_path / "test.tja"

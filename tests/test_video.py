@@ -49,9 +49,8 @@ def test_offset_and_level_zero(tmp_path, offset):
     source = tmp_path / "pulse.wav"
     make_wave(source)
     chart = parse(f"OFFSET:{offset}\nBPM:120\n#START\n1,\n#END".encode())
-    path = mix(perform(chart, Profile(0)), 1.5, 4, source, tmp_path)
-    with wave.open(str(path)) as f:
-        stereo = np.frombuffer(f.readframes(f.getnframes()), "<i2").reshape((-1, 2))
+    path, _ = mix(perform(chart, Profile(0)), 1.5, 4, source, tmp_path)
+    stereo = np.fromfile(path, "<i2").reshape((-1, 2))
     assert np.flatnonzero(stereo[:, 0])[0] == int((1.5 + offset + 0.25) * RATE)
     assert np.count_nonzero(stereo[:, 0]) == 100
 
@@ -104,3 +103,65 @@ def test_timing_render_and_cancel(tmp_path):
         [ffmpeg(), "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
         check=True,
     )
+
+
+def test_audio_credits(tmp_path):
+    from ..credits import audio_tags
+
+    assert (
+        audio_tags(b"title=Click\\=A\nartist=Test\ncomment=hidden\n")
+        == "Test · Click=A"
+    )
+    assert audio_tags(b"date=2025\nencoder=ffmpeg\ntitle=/Users/test/file.ogg\n") == ""
+    assert audio_tags(b"composer=Studio\n[CHAPTER]\ntitle=Skip") == "Studio"
+    source = tmp_path / "pulse.wav"
+    make_wave(source)
+    ogg = tmp_path / "isolated.ogg"
+    subprocess.run(
+        [
+            ffmpeg(),
+            "-v",
+            "error",
+            "-i",
+            str(source),
+            "-c:a",
+            "libvorbis",
+            "-metadata",
+            "artist=Audio Test",
+            "-metadata",
+            "title=Click",
+            "-metadata",
+            "comment=Private",
+            str(ogg),
+        ],
+        check=True,
+    )
+    take = perform(parse(b"BPM:240\n#START\n12,\n#END"), Profile(15.5))
+    for credit, expected in [("", "Audio Test · Click"), ("手动署名", "手动署名")]:
+        path = tmp_path / "video.mp4"
+        render(take, path, audio=ogg, credit=credit)
+        meta = subprocess.check_output(
+            [ffmpeg(), "-v", "error", "-i", str(path), "-f", "ffmetadata", "pipe:1"]
+        ).decode()
+        assert expected in meta and "Private" not in meta and "isolated" not in meta
+        assert "OurTaikoPlay" not in meta
+    assert ogg.exists() and not list(tmp_path.glob("*.pcm"))
+
+
+def test_stamp_readable_bounded_and_translucent(tmp_path):
+    from PIL import Image
+
+    from ..credits import stamp
+    from ..stage import fitted
+
+    for size, native in [((1280, 720), True), ((960, 540), False)]:
+        path, info = stamp(tmp_path, size, native)
+        line = info.split(" | ")[0]
+        assert fitted(line, max(10, round(size[1] / 60)), size[0] // 4 - 6)[0] == line
+        assert "音乐" not in info
+        path, info = stamp(tmp_path, size, native, "练习" * 40)
+        assert "练习" * 40 in info
+        with Image.open(path) as image:
+            assert image.width <= size[0] // 4 and image.height < size[1] * 0.065
+            assert image.getchannel("A").getextrema() == (0, 174)
+            assert image.getbbox()[0] > 0 and image.getbbox()[2] < image.width

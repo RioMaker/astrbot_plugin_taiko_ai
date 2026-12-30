@@ -6,6 +6,9 @@ using System.IO;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using Newtonsoft.Json.Linq;
+using OurTaiko.Chara;
+using OurTaiko.Online;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -118,7 +121,85 @@ namespace OurTaiko
             Application.Quit(failed ? 3 : 0);
         }
 
-        static void SetupHud(TaikoReplay job)
+        // This process accepts only an offline selection made by the bot. Do not
+        // sign in, change a local player profile or install a download callback.
+        static PlayerInfo ReadPlayer(TaikoReplay job, JObject appearance)
+        {
+            string Text(string value) => value.Replace('<', '＜').Replace('>', '＞');
+            string name = (string)appearance?["name"];
+            var player = new PlayerInfo {
+                name = Text(string.IsNullOrWhiteSpace(name) ? job.level : name),
+                title = Text((string)appearance?["title"] ?? "TaikoLab")
+            };
+            string style = (string)appearance?["plate"];
+            if (string.IsNullOrEmpty(style)) return player;
+
+            string root = (string)appearance["cacheRoot"];
+            string manifest = Path.Combine(root, NameplateDownloads.StateFile);
+            var (catalog, files) = NameplateDownloads.Read(File.ReadAllText(manifest));
+            var set = NameplateDownloads.SetOf(catalog, files, root);
+            NameplateItems.Use(set);
+            if (style.StartsWith("ai:", StringComparison.Ordinal))
+            {
+                string preset = style.Substring(3);
+                if (!NameplateItems.Catalog.AiTitles.ContainsKey(preset))
+                    throw new InvalidDataException("Unknown AI nameplate");
+                if (player.HasTitle)
+                {
+                    player.plateState = "ai_data_shougou";
+                    player.plateAiTitle = preset;
+                }
+            }
+            else
+            {
+                if (!NameplateItems.Catalog.Titles.ContainsKey(style))
+                    throw new InvalidDataException("Unknown local nameplate");
+                player.plateTitle = style;
+            }
+            return player;
+        }
+
+        static DonLook? ReadLook(JObject appearance)
+        {
+            if (appearance == null) return null;
+            var parts = new JObject { ["colors"] = appearance["colors"] };
+            foreach (var file in appearance["files"] as JArray ?? new JArray())
+            {
+                string kind = (string)file["kind"], hash = (string)file["sha256"];
+                int id = (int)file["id"];
+                long size = (long)file["size"];
+                if (kind is not ("cos" or "head" or "body" or "puchi" or "paint" or "background") ||
+                    parts[kind] != null || id < 0 || size <= 0 || !ObjectCache.ValidHash(hash))
+                    throw new InvalidDataException("Invalid local outfit part");
+                string path = ObjectCache.PathOf((string)appearance["cacheRoot"], hash);
+                if (!ObjectCache.Matches(path, size, hash))
+                    throw new InvalidDataException("Missing or changed outfit part");
+                DonLibrary.UseFile(kind, id, path);
+                bool loaded = kind switch {
+                    "paint" => DonLibrary.Paint(id) != null,
+                    "puchi" => DonLibrary.Puchi(id) != null,
+                    _ => DonLibrary.Part(kind, id, kind == "head") != null
+                };
+                if (!loaded) throw new InvalidDataException("Unreadable local outfit part");
+                parts[kind] = id;
+            }
+            // The stock player has a complete costume 0, but no separate default
+            // head or body. Never let an incomplete pair render a partial model.
+            bool separate = parts["head"] != null;
+            if (separate != (parts["body"] != null) || separate && parts["cos"] != null)
+                throw new InvalidDataException("Use one costume or a matching head and body");
+            parts["costume"] = !separate;
+            return DonDownloads.LookFrom(parts, 0);
+        }
+
+        static void Dress(DonView view, DonLook? look, bool inPlay)
+        {
+            if (!look.HasValue || view == null || view.Seat != 0 || view.Chara == null) return;
+            var motion = view.Chara.Requested;
+            view.Show(look.Value, view.Chara.Mirrored, useSkinPose: inPlay).SetAnim(motion);
+        }
+
+        static void SetupHud(PlayerInfo player)
         {
             foreach (var counter in FindObjectsByType<FpsCounter>())
             {
@@ -126,19 +207,33 @@ namespace OurTaiko
                 (group != null && group.name == "FpsPanel" ? group.gameObject : counter.gameObject).SetActive(false);
             }
             foreach (var plate in FindObjectsByType<NameplateView>())
-                if (plate.seat == 0) plate.Pin(new PlayerInfo { name = job.level, title = "TaikoLab" }, 0);
+                if (plate.seat == 0) plate.Pin(player, 0);
+        }
+
+        static TaikoReplay ReadJob(string jobPath, out JObject appearance)
+        {
+            // Preserve arbitrary song/player names that look like ISO dates.
+            using var text = File.OpenText(jobPath);
+            using var reader = new Newtonsoft.Json.JsonTextReader(text) {
+                DateParseHandling = Newtonsoft.Json.DateParseHandling.None
+            };
+            var input = JObject.Load(reader);
+            appearance = (JObject)input["appearance"];
+            return input.ToObject<TaikoReplay>();
         }
 
         IEnumerator Render(PlayScene scene, string jobPath)
         {
-            var job = JsonUtility.FromJson<TaikoReplay>(File.ReadAllText(jobPath));
+            var job = ReadJob(jobPath, out var appearance);
             if (job.fps != 30 && job.fps != 60 || job.width != 1280 || job.height != 720)
                 throw new InvalidDataException("Invalid capture format");
             connection = new TcpClient { NoDelay = true, SendTimeout = 30000 };
             connection.Connect(IPAddress.Loopback, job.port);
             var writer = new BinaryWriter(connection.GetStream());
             bool animated = job.outroFrames > 0;
-            writer.Write(Encoding.ASCII.GetBytes(job.token + (animated ? "+" : "\n")));
+            // A '*' acknowledges support for the supplied appearance. Preserve
+            // the older '+' and newline handshakes when none was requested.
+            writer.Write(Encoding.ASCII.GetBytes(job.token + (!animated ? "\n" : appearance == null ? "+" : "*")));
             Time.captureFramerate = job.fps;
             QualitySettings.vSyncCount = 0;
 #if TAIKO_OFFLINE_CLOCK
@@ -152,7 +247,9 @@ namespace OurTaiko
             if (scene.music != null) scene.music.mute = true;
             BindCamera(scene.gameObject.scene, job);
             if (!Application.isBatchMode) PlayfieldMask.Cover(scene);
-            SetupHud(job);
+            var player = ReadPlayer(job, appearance);
+            var look = ReadLook(appearance);
+            SetupHud(player);
             scene.pausePanel.SetActive(false);
             scene.resultPanel.SetActive(false);
             scene.pauseButton.gameObject.SetActive(false);
@@ -169,6 +266,7 @@ namespace OurTaiko
             SongClock clock = CaptureClock.Of(scene);
             clock.Start(0, job.lead);
             lane.Prepare(session);
+            Dress(lane.DonChara?.View, look, true);
             if (scene.stage != null)
             {
 #if TAIKO_OFFLINE_CLOCK
@@ -230,7 +328,7 @@ namespace OurTaiko
                 BindCamera(loaded, job);
                 board.bgm.clip = null;
                 board.bgm.mute = board.sfx.mute = board.loop.mute = board.voice.mute = true;
-                SetupHud(job);
+                SetupHud(player);
             }
             var switcher = SceneSwitcher.EnsureInstance();
             SceneManager.sceneLoaded += BindResult;
@@ -241,9 +339,19 @@ namespace OurTaiko
             }
             finally { SceneManager.sceneLoaded -= BindResult; }
             if (board.Result != result) throw new InvalidOperationException("Result scene did not receive the replay");
+            foreach (var view in FindObjectsByType<DonView>()) Dress(view, look, false);
             while (!board.Sequence.CanSkip) yield return null;
             if (!board.Sequence.Skipped && !board.IsSettled) board.Don();
             while (!board.IsSettled) yield return null;
+            // The navigation is a sibling of ScorePage. Let its transition
+            // settle first, then keep just the animated board in the movie.
+            var resultView = board.view;
+            if (resultView.freePlay != null) resultView.freePlay.gameObject.SetActive(false);
+            if (resultView.analysis != null)
+            {
+                if (resultView.analysis.action != null) resultView.analysis.action.gameObject.SetActive(false);
+                resultView.analysis.gameObject.SetActive(false);
+            }
             int shown = animated ? job.outroFrames : 1;
             for (int i = 0; i < shown; i++)
             {

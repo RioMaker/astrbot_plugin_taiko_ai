@@ -30,6 +30,7 @@ AUDIO = {
 }
 MAX_AUDIO = 64 * 1024**2
 TTL = 6 * 3600
+CHART_CACHE = 16 << 20
 
 
 def key(text):
@@ -179,6 +180,21 @@ REMOTE_ERRORS = (
 )
 
 
+def trim_charts(base):
+    used = 0
+    charts = sorted(
+        (p for p in base.glob("*.tja") if re.fullmatch("[a-f0-9]{32}", p.stem)),
+        key=lambda p: p.stat().st_mtime_ns,
+        reverse=True,
+    )
+    for index, chart in enumerate(charts):
+        info = chart.with_suffix(".json")
+        used += chart.stat().st_size + (info.stat().st_size if info.is_file() else 0)
+        if index >= 128 or used > CHART_CACHE:
+            chart.unlink(missing_ok=True)
+            info.unlink(missing_ok=True)
+
+
 class Library:
     def __init__(self, root: Path, audio_dir=""):
         self.root = root
@@ -294,11 +310,7 @@ class Library:
                 raise Problem("谱面校验失败，请稍后重试。")
             await asyncio.to_thread(save, path, data)
             save(info, manifest)
-            for old in sorted(
-                base.glob("*.tja"), key=lambda f: f.stat().st_mtime, reverse=True
-            )[128:]:
-                old.unlink(missing_ok=True)
-                old.with_suffix(".json").unlink(missing_ok=True)
+            await asyncio.to_thread(trim_charts, base)
             return data
         except Problem:
             raise

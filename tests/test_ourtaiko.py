@@ -205,7 +205,12 @@ s.close()
 
     first = frame(0)
     assert first[10, 10, 0] > 220 and first[-10, 10, 2] > 200
-    assert frame(duration - 1)[300, 500, 1] > 205
+    last = frame(duration - 1)
+    assert last[300, 500, 1] > 205
+    # The small white overlay survives the RGB flip and the whole outro.
+    for shot in (first, last):
+        assert (shot[-70:-44, -334:, 0] > 120).sum() > 80
+        assert shot[-40:, -334:, 0].mean() < 50
     assert bool(frame(duration - 3.5)[300, 500, 1] < 100) == animated
     assert [p for p in tmp_path.iterdir() if p.is_dir()] == []
 
@@ -346,3 +351,57 @@ def test_local_native_capture(tmp_path):
     assert all(frame.std() > 30 for frame in rgb)
     assert np.abs(rgb[-2].astype(int) - rgb[3]).mean() > 30
     assert not np.array_equal(rgb[-1], rgb[-2])
+    # The three controls had black borders across the footer of Result.Enso.
+    for footer in (
+        rgb[-2, 83:89, 33:63],
+        rgb[-2, 83:89, 65:96],
+        rgb[-2, 85:89, 118:134],
+    ):
+        assert footer.max(axis=2).min() > 95
+
+
+@pytest.mark.skipif(
+    not os.getenv("OURTAIKO_PLAYER"), reason="Local Unity player required"
+)
+def test_native_outfit_in_both_scenes(tmp_path):
+    from ..appearance import for_player, normalize
+
+    cfg = {"ourtaiko_player": os.environ["OURTAIKO_PLAYER"]}
+    player = player_path(cfg, tmp_path)
+    look = normalize(
+        {
+            "name": "小奏",
+            "title": "练习",
+            "colors": ["#11E026", "#E511F0", "#EDEDED"],
+        }
+    )
+    take = take_for_test()
+    out = tmp_path / "look.mp4"
+    duration = media.render(
+        take, out, player=player, appearance=for_player(cfg, player, look)
+    )
+    assert take.final.good == 2
+    for at, region in ((1.2, "260:175:0:0"), (duration - 0.4, "260:165:0:452")):
+        pixels = subprocess.check_output(
+            [
+                media.ffmpeg(),
+                "-v",
+                "error",
+                "-ss",
+                str(at),
+                "-i",
+                str(out),
+                "-frames:v",
+                "1",
+                "-vf",
+                "crop=" + region,
+                "-pix_fmt",
+                "rgb24",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ]
+        )
+        r, g, b = np.frombuffer(pixels, np.uint8).reshape(-1, 3).T
+        assert np.count_nonzero((r < 65) & (g > 155) & (b < 95)) > 1000
+        assert np.count_nonzero((r > 155) & (g < 85) & (b > 155)) > 1000

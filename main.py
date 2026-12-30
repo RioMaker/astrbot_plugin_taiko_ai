@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import uuid
 from dataclasses import asdict
 from functools import wraps
@@ -12,11 +13,13 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools
 from astrbot.api.web import error_response, file_response, json_response, request
 
+from .appearance import Wardrobe, normalize
 from .chart import Problem
 from .inputs import LIMITS, command, suffix, validate
+from .library import save
 from .ourtaiko import player_path
 from .performance import Profile
-from .service import Studio
+from .service import UPLOAD_CACHE, Studio
 
 NAME = "astrbot_plugin_taiko_ai"
 HELP = """太鼓 AI 演奏
@@ -24,7 +27,7 @@ HELP = """太鼓 AI 演奏
 /太鼓演奏 歌名或编号 鬼 段位=8.5 黄条=25 气球=30
 /太鼓演奏 示例 段位=15.5
 引用 TJA 或含 TJA 和配乐的 ZIP 发送 /太鼓演奏 段位=8
-也能引用 OGG、MP3 等音频点歌。无配乐时输出纯鼓声。
+引用 OGG、MP3 等音频点歌时可加 署名=作者·曲名。无配乐时输出纯鼓声。
 段位 0–15.5，黄条和气球各 0–60 击/秒。可加 种子=411、分支=M 或 P2。"""
 CHUNK = 768 * 1024
 
@@ -68,6 +71,13 @@ class TaikoAI(Star):
         super().__init__(context)
         self.studio = Studio(StarTools.get_data_dir(NAME), config)
         self.upload_lock = asyncio.Lock()
+        self.appearance_lock = asyncio.Lock()
+        context.register_web_api(
+            f"/{NAME}/appearance",
+            self.appearance,
+            ["GET", "POST"],
+            "读取或保存小咚装扮",
+        )
         for action, method, description in (
             ("defaults", "GET", "读取默认演奏参数"),
             ("search", "GET", "查询 OurTaiko 曲库"),
@@ -160,8 +170,28 @@ class TaikoAI(Star):
                 "fps": int(cfg.get("fps", 30)),
                 "renderer": cfg.get("renderer", "OurTaikoPlay"),
                 "renderer_error": warning,
+                "appearance": self.studio.appearance,
             }
         )
+
+    @page_api
+    async def appearance(self):
+        studio = self.studio
+        player = player_path(studio.config, studio.root)
+        if not player:
+            raise Problem("小咚装扮仅适用于 OurTaikoPlay。")
+        wardrobe = await asyncio.to_thread(Wardrobe, studio.config, player)
+        if request.method == "POST":
+            look = normalize(await request.json())
+            wardrobe.resolve(look)
+            async with self.appearance_lock:
+                data = json.dumps(look, ensure_ascii=False).encode("utf-8")
+                await asyncio.to_thread(save, studio.root / "appearance.json", data)
+                studio.appearance = look
+            result = {"appearance": look}
+        else:
+            result = wardrobe.public(studio.appearance)
+        return json_response(result, headers={"Cache-Control": "no-store"})
 
     @page_api
     async def search(self):
@@ -191,17 +221,17 @@ class TaikoAI(Star):
         path = self.studio.folder / (token + ext)
         async with self.upload_lock:
             self.studio.prune()
-            if (
-                len(self.studio.uploads) >= 32
-                or sum(p.stat().st_size for _, p in self.studio.uploads.values())
-                + LIMITS[ext]
-                > 512 * 1024**2
-            ):
+            if len(self.studio.uploads) >= 32:
                 raise Problem("临时上传空间已满，请稍后重试。")
             try:
                 await upload.save(path, max_bytes=LIMITS[ext])
                 validate(path)
+                used = sum(p.stat().st_size for _, p in self.studio.uploads.values())
+                if used + path.stat().st_size > UPLOAD_CACHE:
+                    raise Problem("临时上传已达 128 MiB，请稍后重试。")
                 self.studio.uploads[token] = (owner(), path)
+            except Problem:
+                raise
             except ValueError as exc:
                 raise Problem("文件为空或超出上传上限。") from exc
             finally:
