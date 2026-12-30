@@ -390,7 +390,7 @@ def face(p, x, y, kind, blink, accent, cream):
 
 
 def dancer(kind, step):
-    """Eight poses per two beats. The paws and fans pivot with the sleeves."""
+    """Twenty-four poses per two beats. The paws and fans pivot with the sleeves."""
     p = Art(214, 202, 2)
     coat, accent, cream = (
         ("#ec4932", "#047f89", IVORY),
@@ -399,7 +399,7 @@ def dancer(kind, step):
         ("#83265e", "#ffa539", IVORY),
         ("#126767", "#f2aa2b", IVORY),
     )[kind]
-    a = math.tau * step / 8
+    a = math.tau * step / 24
     sway = math.sin(a)
     x, y = 107 + round(12 * sway), 99 + round(8 * math.cos(2 * a))
     for sign in (-1, 1):
@@ -442,11 +442,11 @@ def dancer(kind, step):
         for sign in [-1, 1]:
             p.oval(x + sign * 24, y - 66, 11, 23, cream, INK, 3)
             p.oval(x + sign * 24, y - 66, 5, 14, "#f69686")
-    face(p, x, y - 24, kind, step in (2, 6), accent, cream)
+    face(p, x, y - 24, kind, step in (5, 6, 17, 18), accent, cream)
     return p.finish()
 
 
-@lru_cache(maxsize=40)
+@lru_cache(maxsize=120)
 def troupe(kind, step):
     side = (224, 206, 192, 171, 171)[kind]
     return dancer(kind, step).resize((side, side), Image.Resampling.LANCZOS)
@@ -481,38 +481,3 @@ def portrait(colors, step):
         p.oval(tx, ty, 5, 6, IVORY, INK, 2)
         p.oval(px, py, 10, 10, cream, INK, 2.7)
     return p.finish()
-
-
-def result_sky(p, fuji):
-    p.gradient(0, 540, "#ffdf58", "#fff4bc")
-    for y in range(0, 550, 48):
-        for x in range(0, 1000, 48):
-            p.poly(
-                [(x, y - 24), (x + 24, y), (x, y + 24), (x - 24, y)], None, "#ffed9d", 3
-            )
-            flower(p, x, y, 10, "#ffed9d", "#ffdc67")
-    p.oval(766, 246, 118, 118, "#ff8052", IVORY, 6)
-    for x, y, r in ((542, 162, 16), (825, 121, 21), (864, 279, 13)):
-        cloud(p, x, y, r, IVORY, "#ffbb51")
-    if fuji is None:
-        mountain(p, 771, 213, 4.2, "#39c4c4", "#1982b5", WHITE)
-    waves(
-        p,
-        476,
-        49,
-        [
-            ("#32bece", "#81ece4"),
-            ("#2776ba", "#77dcef"),
-            ("#274795", "#548cd2"),
-            ("#193867", "#3671be"),
-        ],
-    )
-    if fuji is not None:
-        scaled = fuji.resize(
-            (fuji.width * p.s, fuji.height * p.s), Image.Resampling.BILINEAR
-        )
-        p.image.paste(
-            scaled,
-            (760 * p.s - scaled.width // 2, 326 * p.s - scaled.height // 2),
-            scaled,
-        )

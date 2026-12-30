@@ -172,7 +172,10 @@ def test_gogo_overlay_loops_and_keeps_judge_centre_clear():
     first = ring(0.25)
     assert first != ring(0.35)
     assert first != ring(2.25)
-    assert first == ring(0.75) == ring(0.25)
+    # GogoEntry shrinks the flame until 0.3334s, then the fire loops.
+    assert first != ring(0.75)
+    assert ring(0.75) == ring(1.25)
+    assert first == ring(0.25)
 
 
 def test_combo_announcement_ignores_roll_hits_and_can_seek():
@@ -199,14 +202,15 @@ def test_bundled_result_crowns_are_distinct_and_not_shown_on_failure():
 
     take = demo()
     for stats, sprite in (
-        (Stats(good=3), "crown_dfc"),
-        (Stats(good=2, ok=1), "crown_fc"),
-        (Stats(good=2, miss=1, cleared=True), "crown_clear"),
+        (Stats(good=3, soul=1, cleared=True), "crown_dfc"),
+        (Stats(good=2, ok=1, soul=0.9, cleared=True), "crown_fc"),
+        (Stats(good=2, ok=1, soul=0.75, cleared=False), None),
+        (Stats(good=2, miss=1, soul=0.82, cleared=True), "crown_clear"),
         (Stats(miss=2), None),
         (Stats(rolls=10), None),
     ):
         take.states[-1] = stats
-        crown = Playback(take, Theme()).result.crop((172, 212, 244, 272))
+        crown = Playback(take, Theme()).result.crop((160, 224, 232, 284))
         if sprite:
             source = ui_tile(sprite)
             assert source.size == (144, 120)
@@ -214,7 +218,7 @@ def test_bundled_result_crowns_are_distinct_and_not_shown_on_failure():
                 source.getpixel((72, 64))[:3], abs=3
             )
         else:
-            # No crown to the right of the centred grade.
+            # The crown slot is blank on a failed gauge.
             assert crown.getpixel((66, 42)) == (255, 240, 235)
 
 

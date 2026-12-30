@@ -184,6 +184,7 @@ class ArcadeScoring:
     good: int
     clear_at: float
     gauge: dict[str, float]
+    kiwami: int
 
     @classmethod
     def for_chart(cls, chart, taps):
@@ -216,7 +217,9 @@ class ArcadeScoring:
             key: math.trunc(delta * amount * 1e6) / 1e6
             for key, amount in (("良", 1), ("可", 0.5), ("不可", -damage))
         }
-        return cls(good, threshold, changes)
+        # Include the reserved long hits after rounding the per-note award.
+        kiwami = good * taps + (1_000_000 - base) if taps else 1_000_000
+        return cls(good, threshold, changes, kiwami)
 
 
 @dataclass
@@ -290,6 +293,7 @@ class Take:
     comment: str
     game_score: Stats | None = None
     clear_at: float = 0.8
+    kiwami: int = 1_000_000
 
     @property
     def final(self):
@@ -365,6 +369,7 @@ def perform(chart: Chart, profile: Profile, *, arcade=False) -> Take:
         balloons,
         comment,
         clear_at=rules.clear_at if rules else 0.8,
+        kiwami=rules.kiwami if rules else 1_000_000,
     )
 
 

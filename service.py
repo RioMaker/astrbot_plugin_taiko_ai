@@ -290,6 +290,7 @@ class Studio:
                     appearance=appearance,
                     credit=credit,
                     matched=matched,
+                    full_result=bool(theme and self.config.get("full_result", False)),
                 )
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")

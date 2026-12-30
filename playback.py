@@ -7,7 +7,7 @@ from bisect import bisect_left, bisect_right
 from functools import cached_property, lru_cache
 from io import BytesIO
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from .appearance import normalize
 from .chart import COURSES
@@ -21,15 +21,29 @@ from .festival import (
     Art,
     flower,
     portrait,
-    result_sky,
     scenery,
     troupe,
     ui_tile,
 )
+from .hud import digits, lettering, medal, meter, plate, put, sprite
+from .result import ResultBoard
+from .single import (
+    ARC_SECONDS,
+    COMPACT_SECONDS,
+    CURVES,
+    PLAY,
+    ResultSequence,
+    arc_kind,
+    arc_position,
+    centre,
+    curve,
+    score_rank,
+)
 from .stage import H, Timeline, W, circle, fitted, label, paste, star
 
-X, Y = 310, 193
-EDGE = 247
+X, Y = map(round, centre(PLAY["JudgeCircle"]))
+EDGE, TOP, _, PANEL_HEIGHT = map(round, PLAY["LaneBackground"])
+SOUL_X, SOUL_Y = centre(PLAY["Soul"])
 BIG = (3, 4, 6, 9)
 MOJI = (
     "ドン",
@@ -47,18 +61,6 @@ MOJI = (
 )
 DEFAULT_MOJI = {1: 0, 2: 3, 3: 5, 4: 6, 5: 7, 6: 8, 7: 9, 9: 11}
 NOTE_BASES = {1: "red", 2: "blue", 3: "red", 4: "blue", 7: "balloon", 9: "balloon"}
-CROWNS = {"通关": "crown_clear", "全连": "crown_fc", "全良": "crown_dfc"}
-RAINBOW = (
-    "#ff5786",
-    "#ff8437",
-    "#ffcf3d",
-    "#fdff64",
-    "#81ff8a",
-    "#50e9eb",
-    "#7aafff",
-    "#aa8afc",
-    "#f689fa",
-)
 
 
 def travel(speed):
@@ -105,30 +107,8 @@ def dancer_count(soul, threshold):
     return 5 if soul >= threshold else 4 if soul >= threshold / 2 else 3
 
 
-@lru_cache(maxsize=256)
-def lettering(word, px, color, stroke=2):
-    # The same counters appear hundreds of times. Cache bounded text tiles
-    # instead of invoking the font shaper on every frame.
-    word, face = fitted(str(word), px)
-    box = face.getbbox(word, stroke_width=stroke)
-    tile = Image.new("RGBA", (box[2] - box[0] + 2, box[3] - box[1] + 2))
-    ImageDraw.Draw(tile).text(
-        (1 - box[0], 1 - box[1]),
-        word,
-        font=face,
-        fill=color,
-        stroke_width=stroke,
-        stroke_fill=INK,
-    )
-    return tile
-
-
-def put(im, x, y, word, size, color=WHITE, stroke=2):
-    paste(im, lettering(word, size, color, stroke), x, y)
-
-
-@lru_cache(maxsize=16)
-def token(kind, open_mouth):
+@lru_cache(maxsize=24)
+def token(kind, open_mouth, angry=False):
     big = kind in BIG
     p = Art(80 if big else 52, 80 if big else 52, 3)
     r = p.size[0] / 2
@@ -137,7 +117,7 @@ def token(kind, open_mouth):
     for sign in (-1, 1):
         ex = r + sign * r * 0.31
         ey = r - r * 0.1
-        if big:
+        if big or angry:
             p.line([(ex + sign * 5, ey - 8), (ex - sign * 3, ey - 2)], INK, 3)
         p.oval(ex, ey, round(r * 0.08), r * 0.11, INK)
         p.oval(
@@ -190,35 +170,18 @@ def flash_drum(im, x, y, press):
         d.arc((x - 37, y - 36, x + 37, y + 36), start, start + 180, CYAN, 7)
 
 
-def plate(look, level):
-    p = Art(163, 39)
-    p.poly([(1, 19), (10, 2), (161, 2), (150, 36), (10, 36)], WHITE, INK, 2)
-    if look["title"]:
-        for j in range(144):
-            p.line([(16 + j, 3), (12 + j, 17)], RAINBOW[(j // 18 + 4) % 9], 1.4)
-
-        p.text(92, 9, look["title"], 11, INK, 0.6, WHITE, width=110)
-    p.poly([(1, 19), (11, 2), (25, 2), (34, 19), (25, 36), (11, 36)], "#85efe3", INK, 2)
-    p.text(17, 17, "AI", 14, WHITE, 1.4)
-    p.text(
-        91,
-        25 if look["title"] else 17,
-        look["name"] or f"AI {level:g}",
-        14,
-        INK,
-        width=102,
-    )
-    return p.finish()
-
-
 def left_panel(take, look, layers):
-    p = Art(EDGE, 130)
+    p = Art(EDGE, PANEL_HEIGHT)
     p.gradient(0, 130, "#9e0d16", "#ff9870")
     for y in range(12, 137, 33):
         for x in range(12, 256, 42):
             flower(p, x + 18 * (y // 33 % 2), y, 11, "#bc282b", "#ea644e")
     p.box(-18, -11, 170, 45, "#72101c", 14)
     p.box(244, 0, 3, 130, INK)
+    if "cover" in layers:
+        p.image.alpha_composite(layers["cover"].resize(p.image.size))
+    if "score_cover" in layers:
+        p.image.alpha_composite(layers["score_cover"].resize((304, 52)), (0, 12))
     chart = take.chart
     idx = COURSES.index(chart.course)
     tone = ("#d02f29", "#76a134", "#1e8abd", "#ae2973", "#633fb2")[idx]
@@ -238,61 +201,11 @@ def left_panel(take, look, layers):
         p.text(104, 75, chart.side or chart.branch, 10, WHITE, 1, width=72)
     tile = p.finish()
     if "badge" in layers:
-        paste(tile, layers["badge"][idx], 52, 59)
+        x, y = centre(PLAY["Difficulty"])
+        paste(tile, layers["badge"][idx], x, y - TOP)
     nameplate = plate(look, take.profile.level)
     tile.paste(nameplate, (0, 84), nameplate)
     return tile.convert("RGB")
-
-
-def meter(im, x, y, width, threshold, soul, phase=0, height=16):
-    """A common 50-cell scale for the live and final score."""
-    d = ImageDraw.Draw(im)
-    boundary = round(50 * threshold)
-    clear_x = x + round(width * threshold)
-    d.rounded_rectangle((x - 6, y - height - 5, x + width + 13, y + 4), 6, INK)
-    d.rounded_rectangle((clear_x - 4, y - height - 21, x + width + 13, y + 4), 9, INK)
-    for j in range(50):
-        low = j < boundary
-        x0 = x + round(j * width / 50)
-        x1 = x + round((j + 1) * width / 50) - 2
-        top = y - height - (0 if low else 16)
-        lit = j < int(50 * soul + 1e-7)
-        color = "#550606" if low else "#634a05"
-        if lit:
-            color = RED if low else GOLD
-            if soul >= 1:
-                color = RAINBOW[((j + phase) // 3) % len(RAINBOW)]
-        d.rectangle((x0, top, x1, y), color)
-        if lit:
-            d.line((x0, top + 1, x1, top + 1), IVORY)
-    put(
-        im,
-        clear_x + 18,
-        y - height - 9,
-        "通关",
-        11,
-        WHITE if soul >= threshold else "#b79f71",
-        1,
-    )
-
-
-@lru_cache(maxsize=18)
-def seal(clear, step):
-    p = Art(87, 87)
-    for j in range(14):
-        a = (j + step / 8) * math.tau / 14
-        r = 33 if clear else 28
-        p.oval(
-            43 + r * math.sin(a),
-            43 + r * math.cos(a),
-            7,
-            7,
-            "#ffed49" if clear else "#dc3740",
-        )
-    p.oval(43, 43, 27, 27, IVORY, INK, 2.5)
-    p.oval(43, 43, 22, 22, "#f83715" if clear else "#361b2c")
-    p.text(43, 42, "魂", 25, WHITE, 1.5)
-    return p.finish()
 
 
 @lru_cache(maxsize=2)
@@ -313,11 +226,21 @@ def lane_strip(fever):
 
 def song_title(chart):
     tile = Image.new("RGBA", (450, 80))
+    x, y, w, h = PLAY["SongTitle"]
     d = ImageDraw.Draw(tile)
-    label(d, 439, 32, chart.title, 31, WHITE, "rm", 4, width=425)
-    label(d, 439, 62, f"{chart.course}   ★{chart.stars:g}", 18, WHITE, "rm", 2)
+    label(d, 439, y + h / 2, chart.title, 31, WHITE, "rm", 4, width=425)
+    label(
+        d,
+        439,
+        centre(PLAY["SongSubtitle"])[1],
+        f"{chart.course}   ★{chart.stars:g}",
+        18,
+        WHITE,
+        "rm",
+        2,
+    )
     box = tile.getbbox()
-    return tile.crop(box), (500 + box[0], box[1])
+    return tile.crop(box), (round(x + w) - 439 + box[0], box[1])
 
 
 def base_frame(layers):
@@ -328,7 +251,7 @@ def base_frame(layers):
     for key, y, h in (("header", 0, 138), ("scene", 270, 270)):
         if key in layers:
             paste(im, layers[key], W / 2, y + h / 2)
-    paste(im, ui_tile("judges", (94, 87)), 243, 46.5)
+    paste(im, ui_tile("judges", (94, 87)), *centre(PLAY["JudgeCounter"]))
     for j, (word, tint) in enumerate(
         zip(("良率", "良", "可", "不可", "连打数"), (GOLD, GOLD, WHITE, CYAN, GOLD))
     ):
@@ -338,6 +261,8 @@ def base_frame(layers):
     d.rectangle((0, 141, W, 269), INK)
     im.paste(lane_strip(False), (EDGE, 144))
     d.rectangle((EDGE, 244, W, 264), "#888789")
+    if "lane" in layers:
+        paste(im, layers["lane"], *centre(PLAY["LaneBackground"]))
     return im
 
 
@@ -397,83 +322,8 @@ def combo_tile(combo):
     return p.finish()
 
 
-def result_frame(take, look, layers):
-    p = Art(W, H, opaque=True)
-    result_sky(p, layers.get("fuji"))
-    s = take.final
-    p.box(-8, -6, W + 16, 89, "#fffdf7", 0, "#ffd873", 3)
-    for x in (70, 890):
-        flower(p, x, 43, 17, "#fd8254", GOLD)
-        flower(p, x + 28, 53, 8, "#ffa533", RED)
-    p.text(480, 39, take.chart.title, 32, WHITE, 3, width=705)
-    p.box(27, 126, 442, 373, "#c48240", 25)
-    p.box(20, 115, 442, 376, WHITE, 26, INK, 5)
-    p.box(22, 91, 122, 34, "#ac247a", 10, INK, 4)
-    p.text(82, 104, take.chart.label, 15, WHITE, 1.5, width=108)
-    p.box(30, 285, 421, 195, "#fb492c", 19)
-    for y in range(315, 472, 50):
-        for x in range(55, 450, 50):
-            flower(p, x, y, 20, "#f24024", "#ff6338")
-    p.box(30, 134, 421, 169, "#fff0eb")
-    p.box(38, 142, 213, 66, RED, 11)
-    p.box(38, 142, 213, 20, "#d73611", 8)
-    p.text(144, 150, "演奏得分", 14, WHITE)
-    p.text(144, 181, s.points, 36, WHITE, 3, width=196)
-    if s.grade in CROWNS:
-        p.text(102, 242, s.grade, 40, GOLD, 3)
-        paste(p.image, ui_tile(CROWNS[s.grade]), 208 * p.s, 242 * p.s)
-    else:
-        p.text(144, 242, s.grade, 40, GOLD, 3, width=192)
-    p.text(143, 283, f"准确率   {s.accuracy:.2%}", 14, INK)
-    for j, (key, value, tint) in enumerate(
-        (
-            ("良", s.good, GOLD),
-            ("可", s.ok, WHITE),
-            ("不可", s.miss, CYAN),
-            ("连打数", s.rolls + s.balloon_hits, GOLD),
-            ("最大连击", s.best, "#ff964a"),
-        )
-    ):
-        y = 158 + j * 31
-        p.box(258, y - 15, 186, 31, "#e1d8d6" if not j % 2 else "#fffafa", 4)
-        p.text(305, y, key, 17, tint, 1.8)
-        p.text(397, y, value, 21, WHITE, 2, width=81)
-    paste(p.image, ui_tile("bubble"), 310 * p.s, 393 * p.s)
-    p.text(
-        322,
-        354,
-        {
-            "全良": "全良达成！",
-            "全连": "全连达成！",
-            "通关": "通关成功！",
-            "未通关": "再接再厉！",
-        }.get(s.grade, s.grade),
-        23,
-        WHITE,
-        2.2,
-        width=190,
-    )
-    p.text(
-        322, 387, f"黄条 {s.rolls} 击   气球 {s.balloon_hits} 击", 14, INK, width=208
-    )
-    p.text(322, 416, f"气球击破   {s.popped} / {take.balloons}", 18, WHITE, 2)
-    p.text(322, 440, f"AI {take.profile.level:g}", 14, INK)
-    p.box(18, 506, 535, 26, "#322039", 13)
-    p.text(285, 517, take.comment, 14, IVORY, width=515)
-    image = p.finish()
-    meter(image, 43, 132, 381, take.clear_at, s.soul, height=13)
-    paste(
-        image,
-        seal(s.soul >= take.clear_at, 0).resize((57, 57), Image.Resampling.LANCZOS),
-        431,
-        118,
-    )
-    paste(image, plate(look, take.profile.level), 106, 481)
-    return image
-
-
 class Playback(Timeline):
-    def __init__(self, take, theme, look=None):
+    def __init__(self, take, theme, look=None, *, full_result=False):
         super().__init__(take)
         look = normalize(look or {})
         chart = take.chart
@@ -486,27 +336,26 @@ class Playback(Timeline):
         self.hero = self.layers.get("player") or [
             portrait(look["colors"], i) for i in range(8)
         ]
-        self.flying = {
-            k: (self.layers.get(k) or token(k, True)).resize(
-                (40, 40) if k in BIG else (34, 34), Image.Resampling.LANCZOS
-            )
-            for k in range(1, 5)
-        }
+        self.sequence = ResultSequence.from_take(take)
+        self.full_result = full_result
+        self.result_seconds = (
+            math.ceil(self.sequence.message_at + 2) if full_result else COMPACT_SECONDS
+        )
+        self.last_event = max(
+            chart.notes[-1].end, self.times[-1] if self.times else chart.duration
+        )
+        self.flying = {k: self.layers.get(k) or token(k, k in BIG) for k in range(1, 5)}
+        self.arcs = [(h.time, kind) for h in self.played if (kind := arc_kind(h))]
+        self.arc_times = [t for t, _ in self.arcs]
+        self.taps = [h for h in take.hits if h.note.tap]
+        self.tap_times = [h.time for h in self.taps]
+        self.long_hits = [h for h in take.hits if h.count]
+        self.long_times = [h.time for h in self.long_hits]
+        self.ranks = []
+        self.tiers = []
         self.actors = [self.layers.get(f"dancer{i}") for i in range(5)]
         self.entries = {3: [], 4: []}
         self.milestones = []
-        prev = 3
-        for i, hit in enumerate(take.hits, 1):
-            state = take.states[i]
-            combo = state.combo
-            if combo != take.states[i - 1].combo and (
-                combo == 50 or (combo > 0 and combo % 100 == 0)
-            ):
-                self.milestones.append((hit.time, combo))
-            count = dancer_count(state.soul, take.clear_at)
-            for slot in range(prev, count):
-                self.entries[slot].append(hit.time)
-            prev = count
         self.fever = [t for t, _ in chart.fever]
         self.tempo = [t for t, _ in chart.tempo]
         self.beats = []
@@ -517,10 +366,47 @@ class Playback(Timeline):
             self.beats.append(beat)
             bpm, last = new_bpm, t
         self.words = syllables(chart.notes, self.beat)
+        prev = 3
+        rank = 0
+        tier = (math.inf,) * 3
+        for i, hit in enumerate(take.hits, 1):
+            state = take.states[i]
+            combo = state.combo
+            new_rank = score_rank(state.points, take.kiwami)
+            if new_rank != rank:
+                self.ranks.append((hit.time, new_rank))
+                rank = new_rank
+            if hit.note.tap:
+                if not combo:
+                    tier = (math.inf,) * 3
+                elif combo in (10, 50, 100):
+                    start = math.ceil(self.beat(hit.note.time) - 1e-7)
+                    slot = (10, 50, 100).index(combo)
+                    tier = (*tier[:slot], start, *tier[slot + 1 :])
+                self.tiers.append(tier)
+            if combo != take.states[i - 1].combo and (
+                combo == 50 or (combo > 0 and combo % 100 == 0)
+            ):
+                self.milestones.append((hit.time, combo))
+            count = dancer_count(state.soul, take.clear_at)
+            for slot in range(prev, count):
+                self.entries[slot].append(hit.time)
+            prev = count
+
+    @cached_property
+    def board(self):
+        return ResultBoard(
+            self.take,
+            self.look,
+            self.layers,
+            self.hero,
+            self.sequence,
+            self.full_result,
+        )
 
     @cached_property
     def result(self):
-        return result_frame(self.take, self.look, self.layers)
+        return self.outro(self.result_seconds)
 
     def beat(self, t):
         idx = bisect_right(self.tempo, t) - 1
@@ -530,28 +416,38 @@ class Playback(Timeline):
         return self.beats[idx] + (t - start) * bpm / 60
 
     def outro(self, t):
-        im = self.result.copy()
-        d = ImageDraw.Draw(im)
-        paste(im, self.hero[int(t * 8) % len(self.hero)], 116, 386)
-        for j in range(25):
-            x = 553 + ((j * 101 + int(16 * math.sin(j + t * 4))) % 396)
-            y = 82 + (j * 83 + t * 67) % 387
-            if j % 3 == 0:
-                star(d, x, y, 6 + 3 * math.sin(t * 5 + j), WHITE)
-            else:
-                d.line(
-                    (x, y, x + 5 * math.sin(j + t * 5), y + 7),
-                    (RED, CYAN, IVORY, GOLD)[j % 4],
-                    3,
-                )
+        im = self.board.frame(t)
+        if self.credit:
+            mark, xy = self.credit
+            im.paste(mark, xy, mark)
         return im
+
+    def expression(self, t, beat):
+        # Core/NoteExpression changes tier on the next whole chart beat.
+        i = bisect_right(self.tap_times, t)
+        if i:
+            for tier in (3, 2, 1):
+                start = self.tiers[i - 1][tier - 1]
+                if beat + 1e-7 >= start:
+                    opened = (
+                        math.floor((beat - start + 1e-7) * (2 if tier == 1 else 4)) % 2
+                        == 0
+                    )
+                    return ("angry" if tier == 3 else "open") if opened else "closed"
+        return "rest"
 
     def lane(self, im, t, beat, fever_age, hit, age):
         d = ImageDraw.Draw(im)
         fever = fever_age is not None
         if fever:
             im.paste(lane_strip(True), (EDGE, 144))
-            paste(im, flames(int(fever_age * 16) % 8), X, Y - 16)
+            sprite(
+                im,
+                flames(int(fever_age * 16) % 8),
+                X,
+                Y - 16,
+                curve("fire", fever_age) / CURVES["fire"][-1][1],
+            )
 
         if "target" in self.layers:
             paste(im, self.layers["target"], X, Y)
@@ -565,8 +461,9 @@ class Playback(Timeline):
             x = X + (stamp - t) * travel(speed)
             if EDGE < x < W:
                 d.line((x, 145, x, 239), "#a89892", 2)
-        if hit and age < 0.2 and hit.verdict != "不可":
+        if hit and age < 0.2 and hit.note.tap and hit.verdict != "不可":
             paste(im, burst(hit.verdict == "可", min(7, int(age * 40))), X, Y)
+        expression = self.expression(t, beat)
         prev_x = math.inf
         for note in reversed(self.upcoming(t)):
             if self.done.get(id(note), math.inf) <= t or not note.tap and note.end < t:
@@ -582,20 +479,41 @@ class Playback(Timeline):
                 right = min(W + 50, round(X + (note.end - t) * v))
                 if note.balloon:
                     right = x + 22
-                r = 30 if kind in BIG else 19
-                d.rounded_rectangle(
-                    (x - r, Y - r, right + r, Y + r),
-                    r,
-                    "#ff8e52" if note.balloon else "#ffcc32",
-                    INK,
-                    3,
-                )
-                d.line((x, Y - r + 5, right, Y - r + 5), IVORY, 2)
+                strip = self.layers.get(("roll", kind))
+                if strip:
+                    body, tail = strip
+                    if right > x:
+                        length = right - x
+                        paste(im, body.resize((length, body.height)), x + length / 2, Y)
+                    paste(im, tail, right + tail.width / 2, Y)
+                elif note.balloon and "balloon_tail" in self.layers:
+                    if t < note.time:
+                        paste(im, self.layers["balloon_tail"], x + 87, Y)
+                    x -= 9
+                else:
+                    r = 30 if kind in BIG else 19
+                    d.rounded_rectangle(
+                        (x - r, Y - r, right + r, Y + r),
+                        r,
+                        "#ff8e52" if note.balloon else "#ffcc32",
+                        INK,
+                        3,
+                    )
+                    d.line((x, Y - r + 5, right, Y - r + 5), IVORY, 2)
                 if not note.balloon:
                     d.line((x, 254, right, 254), INK, 4)
-            alt = beat % 1 < 0.35
-            icon = self.layers.get(("alt", kind)) if alt else None
-            icon = icon or self.layers.get(kind) or token(kind, alt)
+            opened = expression in ("open", "angry") or (
+                kind in BIG and expression == "rest"
+            )
+            alt = opened != (kind in BIG)
+            icon = self.layers.get(("angry", kind)) if expression == "angry" else None
+            if alt:
+                icon = icon or self.layers.get(("alt", kind))
+            icon = (
+                icon
+                or self.layers.get(kind)
+                or token(kind, opened, expression == "angry")
+            )
             paste(im, icon, x, Y)
             word = self.words[id(note)]
             if x + 20 <= prev_x:
@@ -616,7 +534,9 @@ class Playback(Timeline):
             offset = (0, 1, 7, 4, 2)[kind]
             poses = self.actors[kind]
             sprite = (
-                poses[step % len(poses)] if poses else troupe(kind, (step + offset) % 8)
+                poses[step % len(poses)]
+                if poses
+                else troupe(kind, (math.floor(beat * 12) + offset * 3) % 24)
             )
             jump = 0
             if self.entries.get(kind):
@@ -638,7 +558,6 @@ class Playback(Timeline):
         # The caller, not chart.duration, switches to the results. A verified
         # accompaniment may still be playing after the last bar.
         im = self.base.copy()
-        d = ImageDraw.Draw(im)
         i = bisect_right(self.times, t)
         stats = self.take.states[i]
         hit = self.take.hits[i - 1] if i else None
@@ -649,7 +568,7 @@ class Playback(Timeline):
         fever = g and self.take.chart.fever[g - 1][1]
         self.dancers(im, t, beat, step, stats.soul, fever)
         self.lane(im, t, beat, t - self.fever[g - 1] if fever else None, hit, age)
-        im.paste(self.panel, (0, 138))
+        im.paste(self.panel, (0, TOP))
         k = bisect_right(self.presses, t)
         pose = step
         if "player" not in self.layers:
@@ -662,65 +581,74 @@ class Playback(Timeline):
                 else (0 if step < 4 else 4)
             )
         paste(im, self.hero[pose % len(self.hero)], 108, 68)
-        put(im, 77, 155, stats.points, 26 if stats.points < 1_000_000 else 24, WHITE, 3)
-        if i and age < 0.45:
-            delta = stats.points - self.take.states[i - 1].points
-            if delta:
-                put(im, 86, 126 - 55 * age, delta, 21, "#ff832d", 2)
-            if hit.note.tap and hit.verdict != "不可":
-                ms = round(1000 * (hit.time - hit.note.time))
-                color = "#ff6464" if ms > 0 else "#69e5ff" if ms < 0 else WHITE
-                put(im, 199, 121, f"{ms:+d}ms", 17, color, 2)
+        self.score(im, t, i, stats, age)
         paste(im, rate_tile(rate_tenths(stats)), 262, 15)
         for j, value in enumerate(
             (stats.good, stats.ok, stats.miss, stats.rolls + stats.balloon_hits), 1
         ):
             text = lettering(value, 11, WHITE, 1)
             im.paste(text, (284 - text.width, 15 + 16 * j - text.height // 2), text)
-        meter(im, 369, 141, 509, self.take.clear_at, stats.soul, int(beat * 12))
-        paste(im, seal(stats.soul >= self.take.clear_at, step), 916, 121)
-        press = 0
-        if k and t - self.presses[k - 1] < 0.09:
-            press = 1 + (k % 2) + 2 * (self.played[k - 1].note.kind in (2, 4))
-        if "drum" in self.layers:
-            paste(im, self.layers["drum"], 200, 204)
-            if press:
-                flash_drum(im, 200, 195, press)
-        else:
-            paste(im, drum(press), 200, 203)
-        if stats.combo >= 10:
-            font_size = 29 if stats.combo < 100 else 26 if stats.combo < 1000 else 20
-            tone = (
-                GOLD
-                if stats.combo >= 100
-                else "#ccecff"
-                if stats.combo >= 50
-                else WHITE
-            )
-            put(
-                im, 200, 186, stats.combo, font_size + (2 if age < 0.06 else 0), tone, 3
-            )
-            put(im, 200, 211, "コンボ", 13, WHITE, 1)
-            if stats.combo >= 100:
-                star(d, 168, 180 + 7 * math.sin(t * 12), 5, WHITE)
-                star(d, 232, 180 - 7 * math.sin(t * 12), 4, GOLD)
-        for last in self.played[max(k - 8, bisect_left(self.presses, t - 0.41)) : k]:
-            if not last.note.tap:
-                continue
-            f = max(0, (t - last.time - 0.048) / 0.362)
-            if 0 <= f < 1:
-                x = X + (919 - X) * f
-                y = Y - 71 * f - 126 * math.sin(f * math.pi)
-                paste(im, self.flying[last.note.kind], x, y)
+        x, y, _, height = PLAY["Fill"]
+        meter(
+            im,
+            self.layers,
+            round(x),
+            round(y + height),
+            50 * PLAY["CellFade"][2],
+            self.take.clear_at,
+            math.floor(stats.soul * 50 + 1e-7),
+            t,
+            (SOUL_X, SOUL_Y),
+            round(height),
+        )
+        self.combo(im, t, k, stats.combo)
+        self.flights(im, t)
         # Keep the title and notifications above the flying notes.
         im.paste(self.title, self.title_location, self.title)
         self.announce(im, t)
-        if hit and age < 0.33:
-            self.feedback(im, hit, age)
+        self.feedback(im, t)
+        self.ending(im, t)
         if self.credit:
             mark, xy = self.credit
             im.paste(mark, xy, mark)
         return im
+
+    def ending(self, im, t):
+        # Do not cover an active note or announce a clear before the music tail.
+        start = max(self.end - 1.45, self.last_event + 0.15)
+        if t < start or self.end <= start:
+            return
+        frame = (t - start) / (self.end - start) * 87
+        stats = self.take.final
+        word = {"全良": "全良达成！", "全连": "全连达成！", "通关": "通关成功！"}.get(
+            stats.grade, "演奏结束"
+        )
+        if not self.sequence.clear:
+            word = "演奏结束" if not stats.total else "未通关"
+        x, y = centre(PLAY["LaneClip"])
+        for i, char in enumerate(word):
+            f = frame - 3 * i
+            if f < 0:
+                continue
+            offset = curve("hop", f) / 2
+            opacity = curve("hop", f, 2)
+            color = (
+                ("#ffe14e", "#ff9b47", "#f96e8f", "#83f3ff", "#e599ff")[i]
+                if self.sequence.clear
+                else "#b9dbff"
+            )
+            cx = x + 55 * (i - (len(word) - 1) / 2)
+            sprite(im, lettering(char, 52, WHITE, 6), cx, y - offset, alpha=opacity)
+            sprite(im, lettering(char, 52, color, 2), cx, y - offset, alpha=opacity)
+        if self.sequence.clear:
+            for sign in (-1, 1):
+                star(
+                    ImageDraw.Draw(im),
+                    x + 172 * sign,
+                    y,
+                    11 + 6 * math.sin(frame / 6),
+                    GOLD,
+                )
 
     def announce(self, im, t):
         index = bisect_right(self.milestones, (t, math.inf)) - 1
@@ -728,38 +656,258 @@ class Playback(Timeline):
             return
         start, combo = self.milestones[index]
         age = t - start
-        # ComboAnnounceView fades for 100 ms on either side of the hold.
-        opacity = min(1, 10 * age, 10 * (5 / 3 + 0.1 - age))
-        if opacity <= 0:
-            return
-        tile = combo_tile(combo)
-        if opacity < 1:
-            tile = tile.copy()
-            tile.putalpha(tile.getchannel("A").point(lambda a: a * opacity))
-        paste(im, tile, 401, 30)
+        sprite(im, combo_tile(combo), 401, 30, alpha=curve("combo", age))
 
-    def feedback(self, im, hit, age):
-        color = {"可": WHITE, "不可": "#79bdff", "击破": CYAN}.get(hit.verdict, GOLD)
-        word = hit.verdict
-        if hit.count and word != "击破":
-            number = (
-                hit.note.target - hit.count
-                if hit.note.balloon and hit.note.target
-                else hit.count
+    def score(self, im, t, i, stats, age):
+        _, y = centre(PLAY["ScoreCounter/Cover"])
+        lift = curve("stretch", age) / 2
+        if "score" in self.layers:
+            digits(im, self.layers["score"], stats.points, 126.5, y, 15, lift=lift)
+        else:
+            tile = lettering(
+                stats.points, 26 if stats.points < 1_000_000 else 24, WHITE, 3
             )
-            paste(im, ui_tile("roll", (96, 58)), 351, 88)
-            put(im, 351, 74, word, 15, WHITE, 2)
-            put(im, 351, 98, number, 22, RED, 2)
+            sprite(
+                im,
+                tile,
+                135 - tile.width / 2,
+                y - lift / 2,
+                stretch=1 + lift / tile.height,
+            )
+        # The source pools one row per award. Use a single readable row at
+        # half resolution, keeping the preceding amount until the next fades in.
+        visible = None
+        for j in range(
+            i - 1, bisect_left(self.times, t - CURVES["add_alpha"][-1][0]) - 1, -1
+        ):
+            delta = self.take.states[j + 1].points - self.take.states[j].points
+            if delta:
+                elapsed = t - self.times[j]
+                alpha = curve("add_alpha", elapsed)
+                if not visible or alpha > visible[0]:
+                    visible = alpha, elapsed, delta
+                if alpha >= 1:
+                    break
+        if visible:
+            alpha, elapsed, delta = visible
+            dx, dy = curve("add_x", elapsed) / 2, curve("add_y", elapsed) / 2
+            if "score" in self.layers:
+                digits(
+                    im, self.layers["score"], delta, 126.5 + dx, y + dy, 15, alpha=alpha
+                )
+            else:
+                tile = lettering(delta, 21, "#ff943a", 2)
+                sprite(im, tile, 134 - tile.width / 2 + dx, y + dy, alpha=alpha)
+        r = bisect_right(self.ranks, (t, math.inf))
+        if r:
+            stamp, rank = self.ranks[r - 1]
+            elapsed = t - stamp
+            alpha = curve("rank_alpha", elapsed)
+            if alpha > 0:
+                x, y = centre(PLAY["ScoreCounter/PlayScoreRank"])
+                badge = self.layers.get(f"rank{rank}") or medal(rank)
+                # Keep the crest clear of the larger bundled drummer.
+                sprite(im, badge, x - 45, y - curve("rank_y", elapsed) / 2, 0.60, alpha)
+
+    def combo(self, im, t, k, count):
+        age = t - self.presses[k - 1] if k else math.inf
+        press = 0
+        if age < 0.12:
+            press = 1 + (k % 2) + 2 * (self.played[k - 1].note.kind in (2, 4))
+        x, y = centre(PLAY["Drum"])
+        squeeze = curve("squeeze", age)
+        if "drum" in self.layers:
+            sprite(im, self.layers["drum"], x, y, squeeze)
+            if press:
+                flash = self.layers.get("drum_don" if press <= 2 else "drum_kat")
+                if flash:
+                    sprite(
+                        im,
+                        flash if press % 2 else ImageOps.mirror(flash),
+                        x,
+                        y,
+                        squeeze,
+                    )
+                else:
+                    flash_drum(im, x, y - 9, press)
+        else:
+            sprite(im, drum(press), x, y - 2, squeeze)
+        if count < 10:
             return
-        put(
+        idx = bisect_right(self.tap_times, t)
+        lift = curve("stretch", t - self.tap_times[idx - 1]) / 2 if idx else 0
+        tier = 2 if count >= 100 else 1 if count >= 50 else 0
+        sheet = self.layers.get(("combo", "combo_silver", "combo_gold")[tier])
+        x, y = centre(PLAY["Combo/Digits"])
+        if sheet:
+            pitch = min(26, 81 / (len(str(count)) - 1))
+            digits(
+                im,
+                sheet,
+                count,
+                x + (len(str(count)) - 1) * pitch / 2,
+                y,
+                pitch,
+                lift=lift,
+            )
+        else:
+            size = 30 if count < 100 else 27 if count < 1000 else 20
+            tile = lettering(count, size, (WHITE, "#ccecff", GOLD)[tier], 3)
+            sprite(im, tile, x, y - lift / 2, stretch=1 + lift / tile.height)
+        caption = self.layers.get("caption_gold" if tier == 2 else "caption")
+        paste(
             im,
-            X,
-            132 - min(0.13, age) * 63,
-            word,
-            31 if len(word) == 1 else 24,
-            color,
-            3,
+            caption or lettering("コンボ", 13, WHITE, 1),
+            *centre(PLAY["Combo/Caption"]),
         )
+        if tier == 2:
+            d = ImageDraw.Draw(im)
+            star(d, 168, 180 + 7 * math.sin(t * 12), 5, WHITE)
+            star(d, 232, 180 - 7 * math.sin(t * 12), 4, GOLD)
+
+    def flights(self, im, t):
+        first = bisect_right(self.arc_times, t - ARC_SECONDS)
+        last = bisect_right(self.arc_times, t)
+        for start, kind in self.arcs[first:last]:
+            paste(im, self.flying[kind], *arc_position(t - start))
+        if first:
+            start, kind = self.arcs[first - 1]
+            age = t - start - ARC_SECONDS
+            alpha = curve("burst_alpha", age)
+            if alpha > 0:
+                ring = landing(
+                    round(curve("burst_size", age) / 4), min(7, int(age * 20))
+                )
+                sprite(im, ring, SOUL_X, SOUL_Y, alpha=alpha)
+                sprite(im, self.flying[kind], SOUL_X, SOUL_Y, alpha=alpha)
+
+    def feedback(self, im, t):
+        i = bisect_right(self.long_times, t)
+        if i:
+            hit = self.long_hits[i - 1]
+            age = t - hit.time
+            if hit.note.balloon:
+                popped = hit.verdict == "击破"
+                opacity = curve("pop", age) if popped else float(t < hit.note.end)
+                if opacity:
+                    step = (
+                        7
+                        if popped
+                        else (0, 2, 3, 4, 5, 6)[
+                            min(5, hit.count * 6 // max(1, hit.note.target))
+                        ]
+                    )
+                    body = (
+                        self.layers["inflation"][step]
+                        if "inflation" in self.layers
+                        else balloon(step)
+                    )
+                    sprite(im, body, 418, 187, alpha=opacity)
+                    counter(
+                        im,
+                        351,
+                        88,
+                        hit.verdict,
+                        max(0, hit.note.target - hit.count),
+                        age,
+                        opacity,
+                    )
+            else:
+                # The drumroll counter has its own hold and fade. Dismiss it
+                # when another long note or the next regular strike takes over.
+                if bisect_right(self.tap_times, hit.time) == bisect_right(
+                    self.tap_times, t
+                ):
+                    counter(
+                        im, 351, 88, hit.verdict, hit.count, age, curve("roll", age)
+                    )
+        i = bisect_right(self.tap_times, t)
+        if not i:
+            return
+        hit = self.taps[i - 1]
+        age = t - hit.time
+        if age >= 0.45:
+            return
+        if hit.verdict != "不可":
+            offset = hit.time - hit.note.time
+            color = "#ff4b41" if offset > 0 else "#379bff" if offset < 0 else WHITE
+            ms = (
+                ("-" if offset < 0 else "+")
+                + str(math.floor(abs(offset) * 1000 + 0.5))
+                + "ms"
+            )
+            sprite(
+                im,
+                lettering(ms, 17, color, 2),
+                *centre(PLAY["TimingFeedback"]),
+                alpha=min(1, (0.45 - age) / 0.12),
+            )
+        word = hit.verdict
+        color = {"可": WHITE, "不可": "#79bdff"}.get(word, GOLD)
+        tile = self.layers.get(word) or lettering(
+            word, 31 if len(word) == 1 else 24, color, 3
+        )
+        sprite(
+            im,
+            tile,
+            *centre(PLAY["Judgment"]),
+            alpha=curve("judge_alpha", age),
+            stretch=curve("judge_scale", age),
+        )
+
+
+def counter(im, x, y, word, number, age, alpha):
+    if alpha <= 0:
+        return
+    sprite(im, ui_tile("roll", (96, 58)), x, y, alpha=alpha)
+    sprite(im, lettering(word, 15, WHITE, 2), x, y - 14, alpha=alpha)
+    sprite(
+        im,
+        lettering(number, 22, RED, 2),
+        x,
+        y + 10,
+        alpha=alpha,
+        stretch=1 + curve("stretch", age) / 70,
+    )
+
+
+@lru_cache(maxsize=8)
+def balloon(step):
+    p = Art(166, 132)
+    if step == 7:
+        for i in range(12):
+            a = math.tau * i / 12
+            p.line(
+                [
+                    (82 + radius * math.cos(a), 66 + radius * math.sin(a))
+                    for radius in (36, 59)
+                ],
+                GOLD if i % 2 else RED,
+                6,
+            )
+    else:
+        r = 21 + step * 5
+        p.line([(10, 74), (28, 82), (82 - r + 5, 67)], INK, 5)
+        p.oval(84, 64, r, r + 4, "#ff713b", INK, 3)
+        p.oval(84 - r * 0.4, 64 - r * 0.52, r * 0.18, r * 0.12, IVORY)
+        p.oval(84, 66, 0.88 * r, 0.9 * r, None, "#ffb348", 2)
+    return p.finish()
+
+
+@lru_cache(maxsize=32)
+def landing(radius, step):
+    p = Art(2 * radius + 18, 2 * radius + 18)
+    for j in range(12):
+        a = math.tau * (j + step * 0.035) / 12
+        r = radius * 0.8
+        p.oval(
+            radius + 9 + r * math.cos(a),
+            radius + 9 + r * math.sin(a),
+            radius * 0.185,
+            radius * 0.185,
+            (GOLD, "#ff9632", "#f83938")[min(2, step // 2)],
+        )
+    return p.finish()
 
 
 @lru_cache(maxsize=16)

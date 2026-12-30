@@ -11,11 +11,32 @@
 
 支持 AstrBot 4.29.4 至 5.0 之前的版本。本地验证环境为 Python 3.12 和 AstrBot 4.30.5。编码器由 imageio-ffmpeg 提供。没有适配当前系统的二进制包时，可安装支持 libx264 和 AAC 的 FFmpeg，并用 `IMAGEIO_FFMPEG_EXE` 指向它。
 
+## 独立导出 MP4
+
+在包含 `astrbot_plugin_taiko_ai` 的父目录执行以下命令，即可用 Python 和 FFmpeg 离线演奏《灯火练习场》。[命令行入口](__main__.py)独立于 AstrBot，无需安装游戏或启动 Unity。
+
+```sh
+python -m pip install -r astrbot_plugin_taiko_ai/requirements.txt
+python -m astrbot_plugin_taiko_ai -o demo.mp4 --level 14.5 --seed 411 --fps 60 --full-result
+```
+
+换用自己的 TJA 和配乐时，显式给出文件路径。省略 `--audio` 只生成鼓声。指定配乐后按谱面 OFFSET 对齐并保留尾音，程序不会按 TJA 内的 WAVE 路径自行查找或下载歌曲。
+
+```sh
+python -m astrbot_plugin_taiko_ai song.tja --course Oni --audio song.ogg -o song.mp4
+```
+
+可选 `--theme /path/to/OurTaikoPlay` 读取本机已有的主题图层。用 `--help` 查看分支、轨道、黄条及气球秒速等参数。视频为 960 × 540，默认 30 FPS，支持 20、30 和 60 FPS。
+
 ## 轻量主题与本机素材
 
 从 0.11.0 起，轻量模式内置由 OurTaikoPlay 开源绘图代码生成的界面组件，包括良率符号、鼓点底图、灯笼、连击横幅、Go-Go 火焰和结算皇冠。安装后即可使用，服务器无需 Swift。包内保留[来源与改动说明](assets/open_ui/NOTICE.md)、[绘图源码](assets/open_ui/generate.swift)和 [GPL-3.0 许可](assets/open_ui/COPYING)。
 
-[演奏画面](playback.py)沿用 OurTaikoPlay 单人演奏的布局，搭配插件自绘的[祭典舞台与二维角色](festival.py)。鼓点下方的假名按节拍分组。普通音符击中后显示加分和相对谱面的出手时差，负数表示提前。左上角良率从 100.0% 开始，截取到小数点后一位。连击从 10 开始显示，50 连击变银色，100 连击变金色。达到 50 连击及之后每满 100 连击会弹出横幅。伴舞从 3 位开始，魂量达到通关线的一半及通关时各增加 1 位。片尾保留 4 秒动态结算，通关、全连和全良分别显示银色、金色和彩虹皇冠。
+从 0.13.0 起，[演奏画面](playback.py)和[结算画面](result.py)使用从 OurTaikoPlay 的 `Play.Single`、`Result.Enso` 场景、预制体及动画文件中[导出的布局与时间数据](assets/open_ui/single.json)。渲染器按实际击打时间绘制音符飞弧、判定、加分、魂槽和谱面对应的七档评级。默认搭配自绘的[祭典舞台与二维角色](festival.py)，角色、伴舞和部分特效与游戏原版有差异。
+
+鼓点下方的假名按节拍分组。普通音符击中后显示加分和相对谱面的出手时差，负数表示提前。左上角良率从 100.0% 开始，截取到小数点后一位。连击从 10 开始显示，50 连击变银色，100 连击变金色。达到 50 连击及之后每满 100 连击会弹出横幅。伴舞从 3 位开始，魂量达到通关线的一半及通关时各增加 1 位。
+
+片尾按本次演奏结果逐格填充魂槽，依次显示良、可、不可、连打数、最大连击、总分和评级。通关、全连和全良分别显示银色、金色和彩虹皇冠，未通关时不显示皇冠。聊天和管理面板默认压缩到 4 秒。打开齿轮配置「轻量结算按原速播放」（`full_result`）或使用命令行的 `--full-result`，可按原版时间播放并在评语出现后至少停留 2 秒。
 
 在「主题预览与配色」中可以设置名称、称号和三种颜色。预览使用练习谱，当前选择直接用于面板生成的视频。点「存为插件默认」后聊天也会使用这套设置。原有的游戏装扮部件会保留，轻量模式不启动试穿进程，也不请求云端装扮。
 
@@ -34,12 +55,16 @@
 | `Art/game/notes/notes_atlas.png` | 192 像素单元的音符图集，支持第二列的节拍表情 |
 | `Art/game/notes/moji.png`、`Art/game/lane/lane_difficulty.png` | 鼓点假名、难度图标 |
 | `Art/game/lane/drum.png`、`Art/game/lane/lane_hit_circle.png` | 鼓面、判定圈 |
+| `Art/game/lane/{lane_background,1p_lane_cover,lane_score_cover,score_number,drum_don,drum_kat}.png` | 音符轨道、计分区、分数数字与敲击反馈 |
+| `Art/game/combo/counter*.png`、`Art/game/hit_effect/judge_*.png`、`Art/game/gauge/tamashii*.png` | 连击数字、判定文字与魂标 |
+| `Art/result/score/{difficulty,judge_num,score_num}.png`、`Art/result/score/overlay/0.png` | 结算难度、统计数字与成绩板 |
+| `Art/result/crown/crown_{clear,fc,dfc}.png`、`Art/result/crown/message/{0,1,2,3}.png` | 通关皇冠与评语 |
 | `Art/result/background/bg_fuji.png`、`bg_fuji_clear.png` | 结算背景及通关版本 |
 | `Audio/don.ogg`、`Audio/ka.ogg` | 一对鼓面与鼓边音效，各取开头最多 1 秒 |
 
 角色和伴舞均可使用单张透明 PNG，也可以将 8 个正方形动作帧横向排成一张宽高比为 8:1 的 PNG，每两拍循环一次。打开「主题预览与配色」即可检查效果，无需先生成视频。
 
-主题目录必须包含至少一份可用素材。Git LFS 指针、游戏安装包和 Unity 资源包不能直接充当主题。插件不会下载或解包游戏资源。默认安装包不含第三方单人皮肤的音符图集、角色、伴舞、击打采样或曲库，默认鼓声由插件合成。轻量模式不读取游戏的三维装扮。
+自定义主题目录至少需有一份可用素材。若传入包含这两个场景的源码工程，加载器会跳过 Git LFS 指针，缺少素材时使用随包布局和内置画面。游戏安装包和 Unity 资源包不能直接充当主题。插件不会下载或解包游戏资源。默认安装包不含第三方单人皮肤的音符图集、角色、伴舞、击打采样或曲库，默认鼓声由插件合成。轻量模式不读取游戏的三维装扮。
 
 ## 聊天权限与帮助
 
@@ -110,7 +135,7 @@
 - **云端演奏**使用 [OurTaiko](https://www.ourtaiko.org/) 游客目录中的官方与自制曲目。只请求索引、选中曲目的资源清单和 TJA。用曲目 ID、文件大小和 SHA-256 核验谱面。目录缓存 6 小时，刷新失败时可用旧目录。TJA 和对应清单合计最多缓存 128 首、16 MiB。超限时先清理较早下载的谱面。
 - **原曲匹配**在点选曲目后自动开始。浏览列表和搜索时只读取曲目资料。独立页面显示匹配结果和配乐来源，支持上传替换。可以用 `/aiplay O1748 里 段位=15.5` 从聊天生成同样的演奏。
 - **导入**支持单份 TJA 和可选配乐，可以同发、引用或打成 ZIP。管理页可分两次选文件。ZIP 内允许子目录，限一份 TJA 和至多一份音频，不接受加密压缩包。聊天附件需要适配器提供 File 组件和可读的本地文件或公开可达的下载链接。聊天正文里的 URL 和谱面 WAVE 字段不会被用作文件路径。
-- **音频**支持 OGG、Opus、WAV、MP3、FLAC、M4A 和 AAC。首个小节为时间零点，正 OFFSET 让配乐稍后开始，负 OFFSET 让配乐提前开始。已匹配原曲按实际解码长度保留尾音，播完后进入 4 秒结算。手动上传的配乐沿用按谱面时长淡出的规则。
+- **音频**支持 OGG、Opus、WAV、MP3、FLAC、M4A 和 AAC。首个小节为时间零点，正 OFFSET 让配乐稍后开始，负 OFFSET 让配乐提前开始。已匹配原曲按实际解码长度保留尾音，播完后进入结算。手动上传的配乐沿用按谱面时长淡出的规则。
 
 ## 连接原曲库
 
@@ -190,6 +215,13 @@
 - 如需更新固定文字，开发环境安装 FontTools 后，运行 `python renderer/subset_font.py /路径/ResourceHanRoundedCN-Heavy.ttf` 生成[子集字体](assets/TaikoAICompact.ttf)和[字符表](assets/glyphs.txt)。运行插件时无需 FontTools。
 
 ## 开发验证
+
+如需从本机 OurTaikoPlay 的 Git 工作树刷新[单人场景数据](assets/open_ui/single.json)，在插件目录执行以下命令。[导出脚本](renderer/export_single.py)只读源码与序列化文本，支持 `--out` 指定其他输出文件。运行时无需 Git、PyYAML、游戏工程或 .NET。
+
+```sh
+python -m pip install PyYAML
+python renderer/export_single.py /path/to/OurTaikoPlay
+```
 
 安装 requirements.txt、pytest、pytest-asyncio、ruff 和兼容的 astrbot 后，在插件目录运行以下命令。
 

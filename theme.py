@@ -10,13 +10,64 @@ from pathlib import Path
 from PIL import Image, ImageOps
 
 from .chart import Problem
+from .single import PLAY, RESULT
 from .stage import W
 
 BUNDLED = Path(__file__).resolve().parent / "assets" / "ourtaiko"
 
+# Source sheet coordinates are in the 1920 x 1080 design space.
+STRIPS = {
+    "score": ("game/lane/score_number", 56, 64, 10),
+    "combo": ("game/combo/counter", 64, 80, 10),
+    "combo_silver": ("game/combo/counter_100", 64, 80, 10),
+    "combo_gold": ("game/combo/counter_gold", 64, 80, 10),
+    "judge_num": ("result/score/judge_num", 36, 48, 10),
+    "score_num": ("result/score/score_num", 64, 82, 20),
+    "difficulty": ("result/score/difficulty", 320, 96, 5),
+}
+PICTURES = {
+    **{
+        key: (f"game/hit_effect/judge_{src}", (72, 40))
+        for key, src in (("良", "good"), ("可", "ok"), ("不可", "bad"))
+    },
+    "lane": ("game/lane/lane_background", (711, 132)),
+    "cover": ("game/lane/1p_lane_cover", (249, 132)),
+    "score_cover": ("game/lane/lane_score_cover", (152, 26)),
+    "drum_don": ("game/lane/drum_don", (138, 152)),
+    "drum_kat": ("game/lane/drum_kat", (138, 152)),
+    "caption": ("game/combo/combo_ja", (80, 20)),
+    "caption_gold": ("game/combo/combo_100_ja", (80, 20)),
+    "soul": ("game/gauge/tamashii", (44, 44)),
+    "soul_dark": ("game/gauge/tamashii_dark", (44, 44)),
+    "board": ("result/score/overlay/0", (452, 424)),
+    "don_back": ("result/bottom/chara_0/0", (423, 178)),
+    "result_header": ("result/background/bg_header", (960, 88)),
+    "sky": ("result/background/background_1p", (480, 540)),
+    "sky_clear": ("result/background/bg_sky_clear", (480, 540)),
+    "score_label": ("result/score/score_shinuchi_ja", (210, 24)),
+    **{
+        f"rank{i}": (f"game/rank_result_anim/s{72 + 2 * i}", (104, 104))
+        for i in range(1, 8)
+    },
+    **{f"message{i}": (f"result/crown/message/{i}", (260, 170)) for i in range(4)},
+    **{
+        f"crown_{k}": (f"result/crown/crown_{k}", (84, 84))
+        for k in ("clear", "fc", "dfc")
+    },
+    **{
+        f"cloud{suffix}{i}": (f"result/background/bg_cloud_{suffix}{i}", (480, 170))
+        for i in range(8)
+        for suffix in ("", "clear_")
+    },
+}
+
 # All names are fixed. Neither chat, the dashboard nor TJA directives can
 # select a host path or request a download.
 FILES = {
+    **{
+        key: "Art/" + value[0] + ".png" for key, value in {**STRIPS, **PICTURES}.items()
+    },
+    "inflation": "Art/game/balloon/pop.png",
     "atlas": "Art/game/notes/notes_atlas.png",
     "moji": "Art/game/notes/moji.png",
     "badge": "Art/game/lane/lane_difficulty.png",
@@ -86,6 +137,13 @@ class Theme:
             if not head.startswith(magic[path.suffix]):
                 raise Problem(f"轻量主题素材格式不正确，请检查 {name}。")
             paths[key] = path
+        if (
+            not paths
+            and (root.parent / "Scenes/Play/Play.Single.unity").is_file()
+            and (root.parent / "Scenes/Result/Result.Enso.unity").is_file()
+        ):
+            # A source-only checkout can still use the bundled layout and curves.
+            return cls()
         if not paths:
             raise Problem(
                 "未找到可用的主题文件。Git LFS 指针不能用作素材，请换用完整素材或留空。"
@@ -102,8 +160,11 @@ class Theme:
         """Decode only once per job. Keep only the reduced layers and tiles."""
         layers = {}
         for key, size in (
-            ("header", (W, 138)),
-            ("scene", (W, 270)),
+            *((key, size) for key, (_, size) in PICTURES.items()),
+            *((key, None) for key in STRIPS),
+            ("inflation", None),
+            ("header", tuple(map(round, PLAY["StageUpper"][2:]))),
+            ("scene", tuple(map(round, PLAY["StageLower"][2:]))),
             ("clear", (W, 270)),
             ("footer", (W, 270)),
             ("player", (170, 142)),
@@ -113,13 +174,17 @@ class Theme:
             ),
             ("moji", None),
             ("badge", None),
-            ("drum", (82, 94)),
-            ("target", (64, 64)),
-            ("fuji", (478, 334)),
+            ("drum", (138, 152)),
+            ("target", (108, 108)),
+            ("fuji", (668, 400)),
+            ("fuji_clear", tuple(map(round, RESULT["Fuji"][2:]))),
             ("atlas", None),
         ):
-            path = self.paths.get("fuji_clear") if key == "fuji" and clear else None
-            path = path or self.paths.get(key + "_png") or self.paths.get(key)
+            if not clear and (
+                key in ("fuji_clear", "sky_clear") or key.startswith("cloudclear_")
+            ):
+                continue
+            path = self.paths.get(key + "_png") or self.paths.get(key)
             if not path:
                 continue
             try:
@@ -132,7 +197,7 @@ class Theme:
                 with Image.open(path, formats=["PNG"]) as source:
                     if source.width * source.height > 4096**2:
                         raise ValueError
-                    if key in ("atlas", "moji", "badge"):
+                    if size is None:
                         _sheet(layers, key, source)
                     elif key == "player" or key.startswith("dancer"):
                         # One transparent portrait or eight square poses in one row.
@@ -148,6 +213,15 @@ class Theme:
                             )
                             for i in range(frames)
                         ]
+                    elif key.startswith("cloud"):
+                        # Preserve the authored lengths of the eight cloud strips.
+                        layers[key] = source.convert("RGBA").resize(
+                            (
+                                min(size[0], max(1, source.width // 2)),
+                                min(size[1], max(1, source.height // 2)),
+                            ),
+                            Image.Resampling.LANCZOS,
+                        )
                     else:
                         layers[key] = ImageOps.contain(
                             source.convert("RGBA"), size, Image.Resampling.LANCZOS
@@ -180,7 +254,14 @@ def _sheet(layers, key, source):
             .resize((w // 2, h // 2), Image.Resampling.LANCZOS)
         )
 
-    if key == "moji":
+    if key in STRIPS:
+        _, w, h, n = STRIPS[key]
+        layers[key] = [tile(i * w, 0, w, h) for i in range(n)]
+    elif key == "inflation":
+        layers[key] = [
+            tile(i % 3 * 384, (2 - i // 3) * 360, 384, 360) for i in range(8)
+        ]
+    elif key == "moji":
         layers[key] = [tile(0, (11 - i) * 48, 256, 48) for i in range(12)]
     elif key == "badge":
         layers[key] = [tile(0, (6 - i) * 96, 132, 96) for i in range(5)]
@@ -188,7 +269,18 @@ def _sheet(layers, key, source):
         for kind in (1, 2, 3, 4, 5, 6, 7, 9):
             y = (12 - kind) * 192
             layers[kind] = tile(0, y, 192, 192)
-            if source.width >= 384 and kind <= 4:
+            if source.width >= 384 and kind <= 7:
                 frame = tile(192, y, 192, 192)
                 if frame.getbbox():
                     layers["alt", kind] = frame
+            if source.width >= 576 and kind in (1, 2, 5, 7):
+                angry = tile(384, y, 192, 192)
+                if angry.getbbox():
+                    layers["angry", kind] = angry
+        for kind, body_x, tail_y, width in ((5, 0, 192, 80), (6, 72, 0, 120)):
+            body, tail = tile(body_x, 768, 72, 192), tile(0, tail_y, width, 192)
+            if body.getbbox() and tail.getbbox():
+                layers["roll", kind] = (body, tail)
+        tail = tile(0, 384, 192, 192)
+        if tail.getbbox():
+            layers["balloon_tail"] = tail

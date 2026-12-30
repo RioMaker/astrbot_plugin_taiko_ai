@@ -22,13 +22,14 @@ from .library import MAX_AUDIO, audio_format
 from .ourtaiko import HEIGHT, WIDTH, capture
 from .performance import Take
 from .playback import Playback
+from .single import COMPACT_SECONDS
 from .stage import H, Stage, W
 from .theme import Theme
 
 RATE = 44100
 LIMIT = 48 * 1024**2
 MAX_DURATION = 730
-RESULT_SECONDS = 4
+RESULT_SECONDS = COMPACT_SECONDS
 
 
 def ffmpeg():
@@ -159,7 +160,16 @@ def strikes_for(take, lead, samples):
 
 
 def mix(
-    take, lead, duration, source, folder, *, native=False, complete_fps=None, theme=None
+    take,
+    lead,
+    duration,
+    source,
+    folder,
+    *,
+    native=False,
+    complete_fps=None,
+    theme=None,
+    result_seconds=RESULT_SECONDS,
 ):
     # Delay the decoded stream by an exact sample count, then mix in that
     # same file. No second full-length WAV is needed while encoding.
@@ -181,7 +191,7 @@ def mix(
             # in a verified track, then switch scenes on a video frame boundary.
             frame = RATE // complete_fps
             music_end = math.ceil((samples + RATE // 4) / frame) * frame
-            total = max(total, music_end + RESULT_SECONDS * RATE)
+            total = max(total, music_end + result_seconds * RATE)
             if total > MAX_DURATION * RATE:
                 raise Problem("原曲与谱面合成后超出视频时长限制。")
     strikes = [] if native else strikes_for(take, lead, theme_sounds(theme, folder))
@@ -319,6 +329,7 @@ def render(
     credit="",
     matched=False,
     native_sound=True,
+    full_result=False,
     size_limit=LIMIT,
 ):
     # Chat and the dashboard use LIMIT. A direct local export can choose a
@@ -334,15 +345,16 @@ def render(
     chart = take.chart
     lead = max(1.5 - min(0, chart.notes[0].time), -chart.offset if audio else 0)
     play_frames = math.ceil((lead + chart.duration + 0.65) * fps)
-    frames = play_frames + RESULT_SECONDS * fps
+    stage = (
+        Playback(take, theme, appearance, full_result=full_result) if theme else None
+    )
+    result_seconds = stage.result_seconds if stage else RESULT_SECONDS
+    frames = play_frames + result_seconds * fps
     size = (WIDTH, HEIGHT) if player else (W, H)
     duration = frames / fps
     if duration > MAX_DURATION:
         raise Problem("视频时长超限，请检查 OFFSET 和延迟。")
-    stage = None
-    if theme:
-        stage = Playback(take, theme, appearance)
-    elif not player:
+    if not player and not theme:
         stage = Stage(take)
         stage.end = math.inf
     output.parent.mkdir(exist_ok=True, parents=True)
@@ -358,11 +370,12 @@ def render(
             native=native,
             theme=theme,
             complete_fps=fps if matched else None,
+            result_seconds=result_seconds,
         )
         block = bytearray(4 * RATE // fps)
         if matched and audio:
             frames = track.stat().st_size // len(block)
-            play_frames = frames - RESULT_SECONDS * fps
+            play_frames = frames - result_seconds * fps
             duration = frames / fps
         music = ""
         if audio:
@@ -388,15 +401,12 @@ def render(
         completed = folder / "output.mp4"
         video = completed if theme else folder / "visual.mp4"
         if theme:
+            stage.end = play_frames / fps - lead
             # Keep credits above custom foreground layers. The complete audio
             # track is ready, so FFmpeg can mux it during the video pass.
             with Image.open(overlay) as mark:
                 xy = W - mark.width - 12, H - mark.height - 7
-                stage.result.paste(mark, xy, mark)
-                if "footer" in stage.layers or "clear" in stage.layers:
-                    stage.credit = (mark.copy(), xy)
-                else:
-                    stage.base.paste(mark, xy, mark)
+                stage.credit = (mark.copy(), xy)
             inputs = audio_options(track, comment)
         else:
             base = "vflip" if player else "null"
@@ -407,7 +417,8 @@ def render(
             )
             inputs = ["-i", str(overlay), "-filter_complex", filters, "-map", "[out]"]
         cap = min(
-            4400 if player else 2700, int(365000 * size_limit / LIMIT / duration) - 140
+            4400 if player else 5400 if theme and fps == 60 else 2700,
+            int(365000 * size_limit / LIMIT / duration) - 140,
         )
         cmd = [
             ffmpeg(),

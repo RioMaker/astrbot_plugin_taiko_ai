@@ -1,0 +1,84 @@
+"""Offline command line. Invoke from the directory containing the plugin."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from .chart import MAX_TJA, Problem, parse
+from .media import render
+from .performance import ASSETS, Profile, perform
+from .theme import Theme
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="用本地谱面生成单人演奏和结算视频，无需 AstrBot 或 Unity。"
+    )
+    parser.add_argument(
+        "chart",
+        nargs="?",
+        type=Path,
+        default=ASSETS / "demo.tja",
+        help="TJA 路径，省略时演奏《灯火练习场》",
+    )
+    parser.add_argument(
+        "-o", "--output", type=Path, required=True, help="输出 MP4 路径"
+    )
+    parser.add_argument("--audio", type=Path, help="本地配乐，按谱面 OFFSET 对齐")
+    parser.add_argument(
+        "--theme", type=Path, help="本地主题目录或 OurTaikoPlay 源码工程"
+    )
+    parser.add_argument("--course", default="auto", help="难度，默认优先鬼")
+    parser.add_argument(
+        "--side", choices=("auto", "P1", "P2"), default="auto", help="谱面轨道"
+    )
+    parser.add_argument(
+        "--branch", choices=("N", "E", "M"), help="分支，默认按段位选择"
+    )
+    parser.add_argument("--level", type=float, default=8, help="AI 段位，默认 8")
+    parser.add_argument("--seed", type=int, default=411, help="随机种子，默认 411")
+    parser.add_argument("--roll", type=float, help="黄条每秒击打数")
+    parser.add_argument("--balloon", type=float, help="气球每秒击打数")
+    parser.add_argument("--fps", type=int, choices=(20, 30, 60), default=30)
+    parser.add_argument(
+        "--full-result", action="store_true", help="按原速逐项结算，默认压缩至 4 秒"
+    )
+    args = parser.parse_args(argv)
+    try:
+        if args.output.suffix.lower() != ".mp4" or args.output.resolve() in (
+            args.chart.resolve(),
+            args.audio.resolve() if args.audio else None,
+        ):
+            raise Problem("请为视频指定独立的 .mp4 输出路径。")
+        profile = Profile.read({k: v for k, v in vars(args).items() if v is not None})
+        with args.chart.open("rb") as file:
+            chart = parse(
+                file.read(MAX_TJA + 1),
+                args.course,
+                args.branch or profile.route,
+                args.side,
+            )
+        theme = Theme.read(
+            {"theme_dir": str(args.theme.expanduser().resolve())} if args.theme else {}
+        )
+        if args.theme and not theme.paths:
+            print("源码目录中没有可用的主题素材，将使用随包的单人布局与内置画面。")
+        take = perform(chart, profile, arcade=True)
+        duration = render(
+            take,
+            args.output,
+            args.audio,
+            fps=args.fps,
+            theme=theme,
+            matched=bool(args.audio),
+            full_result=args.full_result,
+        )
+    except (Problem, OSError) as exc:
+        parser.error(str(exc))
+    print(take.describe())
+    print(f"{args.output} · {duration:.2f} 秒 · {args.fps} FPS · {theme.sound}")
+
+
+if __name__ == "__main__":
+    main()

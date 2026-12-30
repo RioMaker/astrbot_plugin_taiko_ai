@@ -15,9 +15,22 @@
 
 上游[单人素材清单](https://github.com/OurTaiko/OurTaikoPlay/blob/433179a681286d4b55deee01ee8177a4b70b57bb/Documentation/ImportedAssets.json)另行列出了第三方来源。核对 [YataiDONNijiiro](https://ese.tjadataba.se/Yonokid/YataiDONNijiiro)（`bddda18d`）和 [PyTaikoGreen](https://ese.tjadataba.se/Yonokid/PyTaikoGreen)（`5ac992bb`）时，未找到允许复用其单人皮肤图集、伴舞及音效的开源许可。本目录不包含这两套皮肤的文件。
 
+## 单人演奏与结算
+
+2026-12-30，太鼓 AI 演奏从上述版本（`433179a6`）的源码工程导出[单人场景数据](single.json)，将场景坐标换算到 960 × 540，并把时钟、曲线、评级和评语整理成可离线读取的数据。该数据及对应的改编代码按 [GPL-3.0](COPYING) 提供。上游路径相对于 `Assets/`。
+
+| 上游文件 | 在本插件中的用途 |
+| --- | --- |
+| `Scenes/Play/Play.Single.unity`、`Scenes/Result/Result.Enso.unity`、`OurTaiko/Generated/{NoteLane,LaneHud}.prefab` | [导出脚本](../../renderer/export_single.py)计算锚点、尺寸与偏移。[演奏界面](../../playback.py)和[计分区](../../hud.py)据此定位图层。 |
+| `OurTaiko/Generated/Clips/*.anim`、`OurTaiko/Animations/*.txt`、`OurTaiko/Runtime/Play/EndingView.cs` | 采样判定、计分、结尾提示、奖牌、皇冠和评语等动画的关键帧。 |
+| `OurTaiko/Runtime/Core/{NoteArcPath,ScoreRankUtil,ResultSequence}.cs` | [单人演奏逻辑](../../single.py)将音符飞弧、分数评级和结算时序改为可按时间直接查询的 Python 实现。 |
+| `OurTaiko/Runtime/Scenes/ResultBackground.cs`、`OurTaiko/Localization/Strings/Result.csv` | [结算画面](../../result.py)使用云层位置、运动参数和简体中文评语。 |
+
+[祭典舞台和二维角色](../../festival.py)由插件绘制。导出脚本不会复制第三方贴图、模型或音频。重新导出的方法见[开发验证](../../README.md#开发验证)。
+
 ## 重新生成
 
-开发者在 macOS 插件根目录执行以下命令即可重新生成本目录中的 PNG。运行插件时只读取 PNG，无需执行脚本或访问网络。
+开发者在 macOS 插件根目录执行以下命令即可重新生成本目录中的 PNG。这些 PNG 可直接随插件加载，无需执行脚本或访问网络。
 
 ```sh
 swift assets/open_ui/generate.swift assets/open_ui

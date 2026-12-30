@@ -14,6 +14,9 @@ def build(source):
     for filename in (
         "stage.py",
         "playback.py",
+        "hud.py",
+        "result.py",
+        "assets/open_ui/single.json",
         "festival.py",
         "chart.py",
         "credits.py",

@@ -7,6 +7,7 @@ import re
 from PIL import Image, ImageDraw
 
 from .chart import text_line
+from .single import SCENE
 from .stage import fitted
 
 
@@ -77,7 +78,9 @@ def stamp(
     path = folder / "credits.png"
     image.save(path)
     if theme:
-        lines.append("UI: OurTaikoPlay (OurTaiko) · GPL-3.0 · " + theme.sound)
+        lines.append(
+            f"UI: OurTaikoPlay (OurTaiko) {SCENE['revision'][:8]} · GPL-3.0 · {theme.sound}"
+        )
         if theme.paths:
             lines.append("主题素材 OurTaikoPlay / YataiDON")
     if native:
