@@ -10,7 +10,7 @@ from PIL import Image, ImageDraw, ImageOps
 from . import tja_art
 from .chart import COURSES
 from .festival import GOLD, INK, IVORY, RED, WHITE, Art, flower, ui_tile
-from .hud import digits, lettering, medal, meter, plate, sprite
+from .hud import digits, lettering, meter, plate, rank_frame, sprite
 from .single import CLOCK, RESULT, SCENE, centre, curve, sample
 from .stage import H, W, paste, star
 
@@ -357,11 +357,6 @@ class ResultBoard:
         self.message = bubble(self.seq, stats, layers, blank=blank)
         self.message_xy = (230, 388) if blank else centre(RESULT["Message"])
         self.rank_frames = SCENE["medals"][int(sequence.rank == 7)]
-        self.rank = (
-            (layers.get(f"rank{sequence.rank}") or medal(sequence.rank))
-            if sequence.rank
-            else None
-        )
         key = CROWNS.get(stats.grade)
         self.crown = (
             (layers.get(key) or layers.get("multi_" + key) or ui_tile(key, (72, 60)))
@@ -446,7 +441,7 @@ class ResultBoard:
         )
         for tile, x, y, at, track in (
             (
-                self.rank,
+                rank_frame(self.layers, seq.rank, t - seq.rank_at / self.speed),
                 99 if seq.rank == 7 else 90.55,
                 253 if seq.rank == 7 else 250.35,
                 seq.rank_at,

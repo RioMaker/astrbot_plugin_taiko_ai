@@ -99,6 +99,17 @@ def digits(im, sheet, number, x, y, pitch, scale=1, lift=0, alpha=1):
             )
 
 
+def rank_frame(layers, rank, age):
+    """Sweep once after the badge settles, on the same clock in both views."""
+    if not rank or age < 0:
+        return None
+    shine = layers.get(("rank_shine", rank))
+    frame = math.floor(age * 20) - 7
+    if shine and 0 <= frame < len(shine):
+        return shine[frame]
+    return layers.get(f"rank{rank}") or medal(rank)
+
+
 @lru_cache(maxsize=7)
 def medal(rank):
     """Hand-drawn score-rank seal, with a separate tier for the chart ceiling."""

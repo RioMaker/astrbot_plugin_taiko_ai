@@ -313,7 +313,10 @@ def test_blank_play_and_result_keep_foreground(tmp_path, level, full):
     assert play.frame(-0.2).getpixel((200, 200)) == (255, 0, 0)
     for time in (-0.2, 2.07, 5.2, 6.3, 8.12):
         frame = np.asarray(play.frame(time))
-        assert np.all(frame[:105, 60:190] == 255)
+        # The score badge can now use the space above the score on white.
+        assert np.all(frame[:105, 125:190] == 255)
+        if not play.ranks or time < play.ranks[0][0]:
+            assert np.all(frame[:105, 60:190] == 255)
         assert np.all(frame[310:, :] == 255)
         assert np.any(frame[140:240, 300:] != 255)
     for t in (0, 0.5, play.result_seconds):

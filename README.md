@@ -56,6 +56,12 @@ python -m astrbot_plugin_taiko_ai song.tja --course Oni -o song.mp4
 
 在「主题预览与配色」中可以设置名称、称号和三种颜色。预览使用练习谱，当前选择直接用于面板生成的视频。点「存为插件默认」后聊天也会使用这套设置。原有的游戏装扮部件会保留，轻量模式不启动试穿进程，也不请求云端装扮。
 
+### 评价图标与皇冠
+
+从 0.18.1 起，轻量演奏与结算共用七档评价图标。白、铜、银三档为「粋」，金、粉、紫三档为「雅」，彩虹档为「極」。有扫光帧的图标会在出现后闪过一次。空白主题将图标居中放在分数上方。评级按分数计算，皇冠按通关、全连、全良状态显示，两者独立。
+
+「自动读取太鼓 RP 的评价和皇冠」（`use_rp_awards`）默认开启。插件只读取同级 `astrbot_plugin_rp_taikover` 或 `astrbot_plugin_rp_taikover-master` 下 `resource/image` 中的四张 PNG，无需运行太鼓 RP。自备主题优先，缺少的图标由自动读取或内置图案补齐。关闭自动读取后仍可使用下面的 `Icons` 文件。
+
 ### 使用太鼓谱面生成器的美术素材
 
 从 0.14.0 起，在 AstrBot 同一个插件目录下安装[太鼓谱面生成器](https://github.com/RioMaker/astrbot_plugin_tja_generator)时，「TJA 演奏素材目录」（`tja_assets_dir`）默认使用 `auto`。轻量模式直接读取它的 `assets`，不会启动另一个插件，也不读取它的歌曲和用户数据。生成器没有安装时沿用原画面和声音，清空该配置可关闭自动加载。
@@ -82,6 +88,8 @@ python -m astrbot_plugin_taiko_ai --tja-assets astrbot_plugin_tja_generator --th
 | --- | --- |
 | `Icons/001.png` 至 `012.png` | 常规咚、咔使用 001 和 005，黄条表情使用 009、010，气球使用 011、012，渲染时将绿色鼓面转为橙色 |
 | `Icons/017.png` 至 `031.png`、`033.png`、`034.png` | 三种皇冠、黄条头身尾（020 至 022）、判定字、难度、假名、击中效果和魂标 |
+| `Icons/ScoreRank.png` | 七档评价图集，568 × 868 像素，每行依次为静态图和三帧可选扫光，优先于单张评级图 |
+| `Icons/yinguan.png`、`Icons/jinguan.png`、`Icons/hongguan.png` | 通关银冠、全连金冠、全良虹冠，优先于 017 至 019 和 Art 中的皇冠 |
 | `Actors/idle.png`、`don.png`、`ka.png`、`wink.png`、`jump.png`、`fever.png`、`miss.png`、`clear.png` | 演奏角色以 idle 为基础，随出手、节拍和判定切换动作 |
 | `Actors/roll1.png` 至 `roll8.png` | 连打时循环的八帧动作。各帧请使用同尺寸画布，保留相同的旋转中心 |
 | `Actors/friend0.png` 至 `friend4.png` | 中、左、右、最左、最右的伴舞。程序按节拍安排跳跃，优先使用已有的 `dancers/` 动作帧 |

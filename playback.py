@@ -30,7 +30,7 @@ from .festival import (
     ui_tile,
 )
 from .hit_effects import draw_hit, landing
-from .hud import digits, lettering, medal, meter, plate, put, sprite
+from .hud import digits, lettering, meter, plate, put, rank_frame, sprite
 from .long_notes import counter, draw_long_note, draw_pop
 from .result import ResultBoard
 from .single import (
@@ -849,9 +849,18 @@ class Playback(Timeline):
             alpha = curve("rank_alpha", elapsed)
             if alpha > 0:
                 x, y = centre(PLAY["ScoreCounter/PlayScoreRank"])
-                badge = self.layers.get(f"rank{rank}") or medal(rank)
-                # Keep the crest clear of the larger bundled drummer.
-                sprite(im, badge, x - 45, y - curve("rank_y", elapsed) / 2, 0.60, alpha)
+                badge = rank_frame(self.layers, rank, elapsed)
+                # White backgrounds leave the full space above the score free.
+                if not self.blank:
+                    x -= 45
+                sprite(
+                    im,
+                    badge,
+                    x,
+                    y - curve("rank_y", elapsed) / 2,
+                    0.8 if self.blank else 0.6,
+                    alpha,
+                )
 
     def combo(self, im, t, k, count):
         age = t - self.presses[k - 1] if k else math.inf

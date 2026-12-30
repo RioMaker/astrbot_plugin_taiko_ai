@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import local_skin, tja_art
+from . import award_art, local_skin, tja_art
 from .chart import Problem
 from .single import PLAY, RESULT
 from .stage import W
@@ -80,6 +80,7 @@ PICTURES = {
 # select a host path or request a download.
 FILES = {
     **local_skin.FILES,
+    **{"award_" + key: "Icons/" + name for key, name in award_art.FILES.items()},
     **{
         key: "Art/" + value[0] + ".png" for key, value in {**STRIPS, **PICTURES}.items()
     },
@@ -110,6 +111,7 @@ FILES = {
 class Theme:
     paths: dict[str, Path] = field(default_factory=dict)
     blank: bool = False
+    auto_awards: bool = False
 
     def set_background(self, value):
         if value not in ("默认", "空白"):
@@ -145,6 +147,7 @@ class Theme:
                     cls._from_folder(Path(tja).expanduser(), tja=True).paths
                 )
             theme.set_background(config.get("background", "默认"))
+            theme.auto_awards = config.get("use_rp_awards", True) is True
             return theme
         except (OSError, RuntimeError) as exc:
             raise Problem("无法读取轻量主题素材，请检查目录路径和读取权限。") from exc
@@ -332,6 +335,7 @@ class Theme:
                     f"无法加载轻量主题的 {path.name}，请核对素材或清空主题目录设置。"
                 ) from exc
         local_skin.load(self.paths, layers, blank=self.blank)
+        award_art.load(self.paths, layers, auto=self.auto_awards)
         if "tja_disc" in self.paths:
             tja_art.load(self.paths, layers)
         return layers

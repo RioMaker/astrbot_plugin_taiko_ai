@@ -53,6 +53,7 @@ async def test_plugin_and_quoted_tja(
 
     assert config["admin_only"] is True
     assert config["show_timing_ms"] is False
+    assert config["use_rp_awards"] is True
     assert config["renderer"] == "OurTaikoPlay 轻量"
     assert config["background"] == "默认" and not config["ourtaiko_audio_dir"]
     if player:
