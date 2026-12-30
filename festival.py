@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from functools import lru_cache
 
-from PIL import Image, ImageColor, ImageDraw
+from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
 from .stage import W, fitted
 
@@ -138,37 +138,33 @@ def waves(p, y, r, colors):
 
 def header():
     p = Art(W, 140, opaque=True)
-    p.gradient(0, 140, "#f13720", "#ff9426")
-    for y in range(-26, 143, 23):
-        for x in range(-28, W + 28, 52):
-            p.line([(x, y), (x + 26, y + 23), (x + 52, y)], "#ed5225")
-            p.line([(x, y + 23), (x + 26, y), (x + 52, y + 23)], "#ed5225")
-    p.oval(462, 83, 72, 72, "#ffce42", "#ffe7a4", 3)
-    for y in (39, 51, 68, 91):
-        p.box(389, y, 145, 3, "#ff932b", 1)
-    mountain(p, 460, 39, 1.27, "#c34846", "#ad3350", WHITE)
-    for x, y, r in (
-        (-26, 30, 17),
-        (238, 57, 18),
-        (501, 29, 13),
-        (798, 75, 17),
-        (630, 66, 9),
-    ):
-        cloud(p, x, y, r, "#fff6cb", "#ffab35")
-    for x, y, r in (
-        (31, 103, 12),
-        (180, 17, 8),
-        (339, 22, 14),
-        (575, 75, 16),
-        (749, 31, 10),
-        (911, 27, 15),
-    ):
-        flower(p, x, y, r, "#ffe285", "#ff702c")
+    p.gradient(0, 140, "#ff3615", "#ff9127")
+    for y in range(-20, 143, 20):
+        for x in range(-26, W + 25, 24):
+            p.line([(x, y), (x + 12, y + 20), (x + 24, y)], "#de4318", 0.9)
+        p.line([(0, y), (W, y)], "#e44118", 0.9)
+    # A repeating procession of kites over the hills.
+    for x in range(-65, W + 160, 272):
+        mountain(p, x, 52, 1.06, "#ff8827", "#e54915", IVORY)
+        for dx, dy, r in ((-98, 51, 11), (72, 79, 12), (-46, 89, 8)):
+            cloud(p, x + dx, dy, r, "#fff6db", "#ffae34")
+        cx = x + 136
+        p.line([(cx - 5, 49), (cx - 31, 71), (cx - 48, 65), (cx - 68, 82)], IVORY, 2)
+        p.poly(
+            [(cx - 15, 16), (cx + 28, 20), (cx + 20, 58), (cx - 21, 53)],
+            "#fc6352",
+            "#a1311e",
+            2,
+        )
+        p.poly([(cx - 15, 16), (cx + 20, 58), (cx + 28, 20), (cx - 21, 53)], IVORY)
+        flower(p, cx + 1, 36, 11, "#ffb330", "#c62212")
+        for j in range(3):
+            p.oval(cx + 40 + j * 6, 64 - j * 13, 2 + j, 2 + j, IVORY)
     waves(
         p,
-        122,
-        31,
-        [("#ff9d21", "#ffdb63"), ("#ffaf1b", "#ffe45c"), ("#ff8424", "#ffc150")],
+        120,
+        29,
+        [("#ff9c1e", "#ffcb33"), ("#ffac13", "#fff078"), ("#fc7215", "#ffa528")],
     )
     return p.finish()
 
@@ -188,18 +184,18 @@ def shop(p, cx, i):
     x = cx - 113
     shade, light, title = (
         ("#ac2740", "#f24239", "りんごあめ"),
-        ("#273e79", "#4264b4", "きんぎょ"),
-        ("#c63731", "#fd6c31", "たこやき"),
-        ("#0a6b82", "#1ca49c", "かきごおり"),
+        ("#9f122f", "#d91e29", "きんぎょ"),
+        ("#ffad4e", "#ffc46a", "たこやき"),
+        ("#8d1627", "#ed3d31", "かきごおり"),
         ("#b02c4c", "#f15669", "わたあめ"),
     )[i]
     p.box(x, 312, 226, 168, "#56223c", 0, "#351c35", 4)
     p.box(x + 15, 325, 195, 127, "#a64336")
-    p.box(x + 24, 358, 177, 84, "#ff9850")
+    p.box(x + 24, 358, 177, 84, "#dd5231")
     for j in range(9):
         xx = x + 27 + j * 20
-        p.box(xx, 353, 15, 86, "#ffcd73" if j % 3 else "#ffb25a")
-        p.box(xx, 368, 15, 24, "#fff4b1")
+        p.box(xx, 353, 15, 86, "#e65724" if j % 3 else "#f58132")
+        p.box(xx, 368, 15, 24, "#ffb24f")
     p.box(x + 21, 396, 179, 4, "#d26338")
     for side in (x + 5, x + 199):
         p.box(side, 347, 21, 120, "#812033", 0, "#4e172c", 2)
@@ -216,7 +212,24 @@ def shop(p, cx, i):
             1.5,
         )
     p.box(x + 3, 316, 217, 3, GOLD)
-    p.text(cx, 338, title, 24, IVORY, 2, "#651d32" if i % 2 == 0 else "#1b2855")
+    p.text(
+        cx,
+        338,
+        title,
+        26,
+        "#c53616" if i == 2 else IVORY,
+        1.4,
+        "#fff1be" if i == 2 else "#770d24",
+    )
+    for j in range(6):
+        xx = x + 27 + j * 31
+        p.box(xx, 354, 3, 41, "#692339")
+        p.box(xx - 3, 381, 9, 5, GOLD)
+    p.box(x + 29, 398, 166, 11, "#a7302a", 1, INK)
+    for j in range(6):
+        xx = x + 37 + j * 27
+        p.oval(xx, 394, 9, 5, "#8d3424" if i == 2 else "#b64230", IVORY)
+        p.oval(xx + 2, 392, 3, 1, GOLD)
     for side in (-1, 1):
         flower(p, cx + 92 * side, 341, 9, GOLD, shade)
         lantern(p, cx + side * 76, 385, 12, "#ff5535")
@@ -248,35 +261,49 @@ def shop(p, cx, i):
 
 def night_market():
     p = Art(W, 540, opaque=True)
-    p.gradient(270, 540, "#271f55", "#fb6145")
+    p.gradient(270, 540, "#701438", "#eb621f")
     for i in range(5):
         shop(p, 32 + i * 224, i)
-    p.box(0, 270, 960, 13, "#3e1733")
-    p.box(0, 274, W, 4, "#ff9f45")
+    p.box(0, 270, W, 19, "#991331")
+    p.box(0, 283, W, 11, "#67172a")
+    p.box(0, 288, W, 3, "#de4021")
+    # Only the narrow band with lanterns needs a bloom buffer.
+    light_top = 215
+    lights = Art(W, 176)
     for i in range(3):
         x = i * 320
-        p.line(
-            [(x + j * 8, 274 + 22 * math.sin(math.pi * j / 40)) for j in range(41)],
-            INK,
-            3,
-        )
-        for j in range(8):
-            xx = x + 20 + j * 40
-            y = 277 + 22 * math.sin(math.pi * (j + 0.5) / 8)
-            if j in (1, 6):
-                lantern(p, xx, y + 8, 14, "#ff4532")
+
+        def cable(dx):
+            return 274 + 41 * math.sin(math.pi * dx / 320)
+
+        p.line([(x + j * 8, cable(j * 8)) for j in range(41)], INK, 3)
+        for j in range(9):
+            dx = 14 + j * 36
+            xx, y = x + dx, cable(dx) + 7
+            if j in (1, 7):
+                lantern(p, xx, y + 8, 14, "#fc4324")
             else:
-                p.oval(
-                    xx, y, 10, 10, ("#ff9551", "#ffb74b", "#ff8352", "#ac94e8")[j % 4]
-                )
-                p.oval(xx, y, 7, 7, "#fff9b5")
-                p.oval(xx - 2, y - 1, 4, 4, WHITE)
-    p.box(0, 488, W, 22, "#672039")
-    p.line([(0, 490), (960, 490)], "#ffa166", 3)
-    p.box(0, 507, W, 33, IVORY)
+                tone = ("#fff745", "#ff9242", "#7ef5ff", "#ff789f", "#ccff85")[
+                    (i + j) % 5
+                ]
+                p.oval(xx, y, 11, 13, tone, INK, 1.8)
+                p.oval(xx - 1, y + 1, 7, 9, IVORY)
+                p.oval(xx - 3, y - 2, 4, 5, WHITE)
+                lights.oval(xx, y - light_top, 18, 22, tone)
+    glow = (
+        lights.image.convert("RGBa")
+        .filter(ImageFilter.GaussianBlur(22))
+        .convert("RGBA")
+    )
+    p.image.paste(
+        glow, (0, light_top * p.s), glow.getchannel("A").point(lambda c: c * 0.75)
+    )
+    p.box(0, 488, W, 22, "#561323")
+    p.line([(0, 491), (W, 491)], "#d55028", 4)
+    p.box(0, 508, W, 33, "#fffced")
     for x in range(0, W, 48):
-        p.box(x, 507, 24, 34, "#ff482a")
-    p.box(0, 505, W, 5, "#42172e")
+        p.box(x, 508, 24, 34, "#ef381a")
+    p.box(0, 505, W, 5, "#34121f")
     return p.image.resize((W, 270), Image.Resampling.LANCZOS, box=(0, 540, 1920, 1080))
 
 
@@ -298,12 +325,12 @@ def fan(p, x, y, k, fill):
 
 
 def face(p, x, y, kind, blink, accent, cream):
-    fur = ("#fa8b32", "#f9f0d7", "#b56137")[kind]
+    fur = ("#fa8b32", "#f9f0d7", "#b56137", "#fff6ed", "#ccc1a8")[kind]
     for sign in (-1, 1):
-        if kind == 2:
+        if kind in (2, 4):
             p.oval(x + sign * 35, y - 25, 17, 17, fur, INK, 3)
             p.oval(x + sign * 35, y - 25, 9, 10, "#5e3430")
-        else:
+        elif kind != 3:
             p.poly(
                 [
                     (x + sign * u, y + v)
@@ -356,26 +383,25 @@ def face(p, x, y, kind, blink, accent, cream):
     flower(p, x, y - 24, 6, cream, accent)
 
 
-def dancer(kind, step, colors=None, small=False):
+def dancer(kind, step):
     """Eight poses per two beats. The paws and fans pivot with the sleeves."""
     p = Art(214, 202, 2)
     coat, accent, cream = (
-        colors
-        or (
-            ("#ec4932", "#047f89", IVORY),
-            ("#198888", "#fc5142", IVORY),
-            ("#37549e", "#ec5038", IVORY),
-        )[kind]
-    )
+        ("#ec4932", "#047f89", IVORY),
+        ("#198888", "#fc5142", IVORY),
+        ("#37549e", "#ec5038", IVORY),
+        ("#83265e", "#ffa539", IVORY),
+        ("#126767", "#f2aa2b", IVORY),
+    )[kind]
     a = math.tau * step / 8
     sway = math.sin(a)
-    x, y = 107 + round(8 * sway), 112 + round(6 * math.cos(2 * a))
+    x, y = 107 + round(12 * sway), 99 + round(8 * math.cos(2 * a))
     for sign in (-1, 1):
         lift = max(0, sign * sway)
         xx = 107 + sign * (16 + lift * 14)
-        p.line([(x + sign * 12, y + 43), (xx, 187 - lift * 12)], INK, 16)
-        p.oval(xx, 188 - lift * 12, 14, 8, IVORY, INK, 3)
-        p.line([(xx - 9, 190 - lift * 12), (xx + 9, 190 - lift * 12)], accent, 2)
+        p.line([(x + sign * 12, y + 43), (xx, 187 - lift * 24)], INK, 16)
+        p.oval(xx, 188 - lift * 24, 14, 8, IVORY, INK, 3)
+        p.line([(xx - 9, 190 - lift * 24), (xx + 9, 190 - lift * 24)], accent, 2)
         px = x + sign * (58 + 8 * math.cos(a))
         py = y + sign * sway * 33
         for color, width in ((INK, 25), (coat, 19)):
@@ -384,8 +410,10 @@ def dancer(kind, step, colors=None, small=False):
                 color,
                 width,
             )
-        if not small:
-            fan(p, px, py, sign * 0.54, accent if sign == 1 else "#ed3a3b")
+        if kind in (1, 3) or sign == (-1 if kind == 0 else 1):
+            fan(
+                p, px, py, sign * 0.58 + sway * 0.45, accent if sign == 1 else "#ed3a3b"
+            )
         p.oval(px, py, 11, 10, cream, INK, 2.5)
     p.poly(
         [
@@ -404,18 +432,49 @@ def dancer(kind, step, colors=None, small=False):
     p.poly([(x - 17, y + 12), (x + 17, y + 12), (x, y + 51)], IVORY, INK, 2)
     p.box(x - 27, y + 39, 54, 12, INK, 3)
     p.box(x - 25, y + 43, 50, 4, GOLD, 1)
-    face(p, x, y - 21, kind, step in (2, 6), accent, cream)
+    if kind == 3:
+        for sign in [-1, 1]:
+            p.oval(x + sign * 24, y - 66, 11, 23, cream, INK, 3)
+            p.oval(x + sign * 24, y - 66, 5, 14, "#f69686")
+    face(p, x, y - 24, kind, step in (2, 6), accent, cream)
     return p.finish()
 
 
-@lru_cache(maxsize=24)
+@lru_cache(maxsize=40)
 def troupe(kind, step):
-    return dancer(kind, step)
+    side = (224, 206, 192, 171, 171)[kind]
+    return dancer(kind, step).resize((side, side), Image.Resampling.LANCZOS)
 
 
 def portrait(colors, step):
-    sprite = dancer(0, step, colors, True).crop((18, 32, 196, 200))
-    return sprite.resize((132, 124), Image.Resampling.LANCZOS)
+    """The fox drummer moves the mallets independently of the backing dancers."""
+    p = Art(175, 145, 2)
+    coat, accent, cream = colors
+    a = step * math.tau / 8
+    x = 83 + round(math.sin(a) * 5)
+    y = 58 + round(4 * math.cos(a * 2))
+    for side in (-1, 1):
+        p.oval(x + side * 23, 128, 15, 10, cream, INK, 3)
+    p.box(x - 31, y + 20, 62, 51, coat, 14, INK, 3)
+    p.poly([(x - 19, y + 21), (x + 18, y + 21), (x, y + 60)], cream, INK, 2)
+    face(p, x, y, 0, step in (1, 5), accent, cream)
+    # Barrel, hoops and tacks.
+    p.box(x - 41, 105, 82, 35, "#a83620", 14, INK, 3)
+    for i in range(-3, 4):
+        p.line([(x + i * 10, 110), (x + i * 10, 137)], "#ed852c", 2)
+    p.oval(x, 110, 42, 14, cream, INK, 3)
+    p.oval(x, 110, 36, 10, "#ffe1aa", "#bd6236")
+    for side in (-1, 1):
+        lift = (1 + side * math.sin(a)) / 2
+        px, py = x + side * 55, 106 - lift * 28
+        tx, ty = x + side * (14 + 56 * lift), 108 - 80 * lift
+        p.line([(x + side * 27, 102), (px, py)], INK, 21)
+        p.line([(x + side * 27, 102), (px, py)], coat, 15)
+        p.line([(px, py), (tx, ty)], INK, 10)
+        p.line([(px, py), (tx, ty)], "#ffd792", 5)
+        p.oval(tx, ty, 5, 6, IVORY, INK, 2)
+        p.oval(px, py, 10, 10, cream, INK, 2.7)
+    return p.finish()
 
 
 def result_sky(p, fuji):

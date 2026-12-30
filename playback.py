@@ -10,6 +10,7 @@ from io import BytesIO
 from PIL import Image, ImageDraw
 
 from .appearance import normalize
+from .chart import COURSES
 from .festival import (
     CYAN,
     GOLD,
@@ -24,21 +25,81 @@ from .festival import (
     scenery,
     troupe,
 )
-from .stage import H, Timeline, W, circle, fitted, label, paste, px_per_second, star
+from .stage import H, Timeline, W, circle, fitted, label, paste, star
 
-X, Y = 310, 192
+X, Y = 310, 193
 EDGE = 247
 BIG = (3, 4, 6, 9)
-WORDS = {
-    1: "ドン",
-    2: "カッ",
-    3: "ドン(大)",
-    4: "カッ(大)",
-    5: "连打",
-    6: "连打(大)",
-    7: "ふうせん",
-    9: "くすだま",
-}
+MOJI = (
+    "ドン",
+    "ド",
+    "コ",
+    "カッ",
+    "カ",
+    "ドン(大)",
+    "カッ(大)",
+    "連打",
+    "連打(大)",
+    "ふうせん",
+    "",
+    "くすだま",
+)
+DEFAULT_MOJI = {1: 0, 2: 3, 3: 5, 4: 6, 5: 7, 6: 8, 7: 9, 9: 11}
+RAINBOW = (
+    "#ff5786",
+    "#ff8437",
+    "#ffcf3d",
+    "#fdff64",
+    "#81ff8a",
+    "#50e9eb",
+    "#7aafff",
+    "#aa8afc",
+    "#f689fa",
+)
+
+
+def travel(speed):
+    # Chart speeds are 6 * BPM * scroll. At scroll 1, one 4/4 measure
+    # crosses exactly the visible distance from right edge to the judge.
+    return max(155, min(2600, abs(speed) * (W - X) / (6 * 240)))
+
+
+def syllables(notes, beat):
+    """Choose kana once per chart, independent of scroll speed and frame rate."""
+    beats = [beat(n.time) for n in notes]
+    groups = {}
+    i = 0
+    while i < len(notes):
+        j = i + 1
+        while j < len(notes) and notes[j - 1].tap:
+            gap = beats[j] - beats[j - 1]
+            # A half-beat pause ends a sixteenth run but connects eighths.
+            after_fast = j > i + 1 and beats[j - 1] - beats[j - 2] < 0.499999
+            if gap > 0.500001 or (after_fast and gap >= 0.499999):
+                break
+            j += 1
+        don = all(n.kind == 1 for n in notes[i : j - 1])
+        length = j - i
+        alternate = (
+            (length == 3 or length >= 11 and length % 2 == 1)
+            and don
+            and (notes[j - 1].kind == 1 or not notes[j - 1].tap)
+        )
+        for k in range(i, j):
+            note = notes[k]
+            name = DEFAULT_MOJI[note.kind]
+            if k + 1 < j or (k > i and beats[k] - beats[k - 1] < 0.249999):
+                if note.kind == 1:
+                    name = 2 if alternate and (k - i) % 2 else 1
+                elif note.kind == 2:
+                    name = 4
+            groups[id(note)] = name
+        i = j
+    return groups
+
+
+def dancer_count(soul, threshold):
+    return 5 if soul >= threshold else 4 if soul >= threshold / 2 else 3
 
 
 @lru_cache(maxsize=256)
@@ -66,7 +127,7 @@ def put(im, x, y, word, size, color=WHITE, stroke=2):
 @lru_cache(maxsize=16)
 def token(kind, open_mouth):
     big = kind in BIG
-    p = Art(78 if big else 50, 78 if big else 50, 3)
+    p = Art(80 if big else 52, 80 if big else 52, 3)
     r = p.size[0] / 2
     shade = (
         RED
@@ -77,8 +138,8 @@ def token(kind, open_mouth):
         if kind in (7, 9)
         else GOLD
     )
-    p.oval(r, r, r - 1, r - 1, IVORY, INK, 2.6)
-    p.oval(r, r, r - 6, r - 6, shade, INK, 1)
+    p.oval(r, r, r - 1, r - 1, "#fff8e4", INK, 2.6)
+    p.oval(r, r, r - 6.5, r - 6.5, shade)
     for sign in (-1, 1):
         ex = r + sign * r * 0.31
         ey = r - r * 0.1
@@ -92,8 +153,8 @@ def token(kind, open_mouth):
             r * 0.05,
             "#ffb177" if shade != CYAN else "#ecfaff",
         )
-    if open_mouth or big:
-        p.oval(r, r * 1.23, r * 0.19, r * 0.17, INK)
+    if open_mouth:
+        p.oval(r, r * 1.23, r * 0.21, r * 0.19, INK)
         p.oval(r, r * 1.31, r * 0.1, r * 0.055, "#ff886d")
     else:
         p.line(
@@ -115,7 +176,8 @@ def drum(press):
         p.line([(43 + dx, 64), (43 + dx, 91 - abs(dx) * 0.39)], "#74201f", 2)
     p.oval(43, 45, 41, 40, "#d49254", INK, 2)
     p.oval(43, 40, 41, 39, IVORY, INK, 3)
-    p.oval(43, 40, 32, 31, "#ffebbf", "#c88650")
+    p.oval(43, 40, 32, 31, "#fff2cf", "#c88650")
+    p.line([(43, 10), (43, 70)], "#d8bd96")
     for j in range(16):
         a = j * math.tau / 16
         p.oval(43 + 35 * math.sin(a), 40 + 34 * math.cos(a), 1.4, 1.4, "#6e4024")
@@ -135,15 +197,17 @@ def flash_drum(im, x, y, press):
 
 
 def plate(look, level):
-    p = Art(153, 39)
-    p.poly([(1, 19), (10, 2), (151, 2), (142, 36), (10, 36)], WHITE, INK, 2)
+    p = Art(163, 39)
+    p.poly([(1, 19), (10, 2), (161, 2), (150, 36), (10, 36)], WHITE, INK, 2)
     if look["title"]:
-        p.poly([(9, 3), (149, 3), (145, 17), (10, 17)], "#ffd969")
-        p.text(84, 9, look["title"], 11, INK, width=107)
+        for j in range(144):
+            p.line([(16 + j, 3), (12 + j, 17)], RAINBOW[(j // 18 + 4) % 9], 1.4)
+
+        p.text(92, 9, look["title"], 11, INK, 0.6, WHITE, width=110)
     p.poly([(1, 19), (11, 2), (25, 2), (34, 19), (25, 36), (11, 36)], "#85efe3", INK, 2)
     p.text(17, 17, "AI", 14, WHITE, 1.4)
     p.text(
-        87,
+        91,
         25 if look["title"] else 17,
         look["name"] or f"AI {level:g}",
         14,
@@ -153,153 +217,239 @@ def plate(look, level):
     return p.finish()
 
 
-def left_panel(take, look):
+def left_panel(take, look, layers):
     p = Art(EDGE, 130)
-    p.gradient(0, 130, "#bc2229", "#ff9964")
-    for y in range(12, 137, 28):
-        for x in range(12, 256, 31):
-            flower(p, x + 14 * (y // 28 % 2), y, 8, "#e54538", "#f78050")
-    p.box(0, 0, 154, 34, "#9f1f2c", 11)
-    p.box(12, 47, 130, 28, "#a52763", 14, INK, 2)
-    p.text(76, 59, take.chart.label, 16, WHITE, 1.5, width=115)
+    p.gradient(0, 130, "#9e0d16", "#ff9870")
+    for y in range(12, 137, 33):
+        for x in range(12, 256, 42):
+            flower(p, x + 18 * (y // 33 % 2), y, 11, "#bc282b", "#ea644e")
+    p.box(-18, -11, 170, 45, "#72101c", 14)
     p.box(244, 0, 3, 130, INK)
+    chart = take.chart
+    idx = COURSES.index(chart.course)
+    tone = ("#d02f29", "#76a134", "#1e8abd", "#ae2973", "#633fb2")[idx]
+    if "badge" not in layers:
+        p.oval(52, 60, 24, 23, IVORY, INK, 2.8)
+        p.oval(52, 60, 21, 20, tone, INK, 1)
+        for sign in (-1, 1):
+            p.poly(
+                [(52 + sign * 24, 62), (52 + sign * 22, 40), (52 + sign * 9, 48)],
+                tone,
+                INK,
+                2,
+            )
+        p.text(52, 60, ("梅", "竹", "松", "鬼", "里")[idx], 22, WHITE, 2)
+    p.text(106, 58, f"★{chart.stars:g}", 16, IVORY, 2)
+    if chart.side or chart.branch:
+        p.text(104, 75, chart.side or chart.branch, 10, WHITE, 1, width=72)
     tile = p.finish()
+    if "badge" in layers:
+        paste(tile, layers["badge"][idx], 52, 59)
     nameplate = plate(look, take.profile.level)
-    tile.paste(nameplate, (3, 84), nameplate)
+    tile.paste(nameplate, (0, 84), nameplate)
     return tile.convert("RGB")
 
 
-def gauge(im, threshold):
-    clear_x = round(369 + 530 * threshold)
+def meter(im, x, y, width, threshold, soul, phase=0, height=16):
+    """A common 50-cell scale for the live and final score."""
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle((362, 116, 917, 149), 7, INK)
-    d.rounded_rectangle((clear_x - 2, 102, 925, 149), 9, INK)
+    boundary = round(50 * threshold)
+    clear_x = x + round(width * threshold)
+    d.rounded_rectangle((x - 6, y - height - 5, x + width + 13, y + 4), 6, INK)
+    d.rounded_rectangle((clear_x - 4, y - height - 21, x + width + 13, y + 4), 9, INK)
     for j in range(50):
-        x = 369 + j * 10.6
-        d.rectangle(
-            (x, 108 if j >= threshold * 50 else 122, x + 9, 141),
-            "#745024" if j >= threshold * 50 else "#5d2023",
+        low = j < boundary
+        x0 = x + round(j * width / 50)
+        x1 = x + round((j + 1) * width / 50) - 2
+        top = y - height - (0 if low else 16)
+        lit = j < int(50 * soul + 1e-7)
+        color = "#550606" if low else "#634a05"
+        if lit:
+            color = RED if low else GOLD
+            if soul >= 1:
+                color = RAINBOW[((j + phase) // 3) % len(RAINBOW)]
+        d.rectangle((x0, top, x1, y), color)
+        if lit:
+            d.line((x0, top + 1, x1, top + 1), IVORY)
+    put(
+        im,
+        clear_x + 18,
+        y - height - 9,
+        "通关",
+        11,
+        WHITE if soul >= threshold else "#b79f71",
+        1,
+    )
+
+
+@lru_cache(maxsize=18)
+def seal(clear, step):
+    p = Art(87, 87)
+    for j in range(14):
+        a = (j + step / 8) * math.tau / 14
+        r = 33 if clear else 28
+        p.oval(
+            43 + r * math.sin(a),
+            43 + r * math.cos(a),
+            7,
+            7,
+            "#ffed49" if clear else "#dc3740",
         )
-    put(im, clear_x + 26, 112, "通关", 11, WHITE, 1)
-    circle(d, 919, 121, 23, IVORY, INK, 3)
-    put(im, 919, 120, "魂", 22, INK, 0)
+    p.oval(43, 43, 27, 27, IVORY, INK, 2.5)
+    p.oval(43, 43, 22, 22, "#f83715" if clear else "#361b2c")
+    p.text(43, 42, "魂", 25, WHITE, 1.5)
+    return p.finish()
 
 
-def fill_gauge(im, soul, beat, threshold):
-    clear_x = round(369 + 530 * threshold)
-    d = ImageDraw.Draw(im)
-    for j in range(int(50 * soul)):
-        x = 369 + j * 10.6
-        y = 108 if j >= threshold * 50 else 122
-        color = RED if j < threshold * 50 else GOLD
-        if soul >= 1:
-            rainbow = (
-                "#ff5677",
-                "#ff9232",
-                "#faed5d",
-                "#93f177",
-                "#54e4f0",
-                "#9e98ff",
-                "#f183e8",
+@lru_cache(maxsize=2)
+def lane_strip(fever):
+    panel = Image.new("RGB", (W - EDGE, 97), "#28272a")
+    if fever:
+        d = ImageDraw.Draw(panel)
+        for i in range(panel.width):
+            k = math.sin(i / panel.width * math.pi) ** 2
+            d.line(
+                (i, 0, i, 96),
+                (round(85 + k * 77), round(19 + k * 19), round(28 + k * 35)),
             )
-            color = rainbow[((j + int(beat * 12)) // 4) % len(rainbow)]
-        d.rectangle((x, y, x + 9, 141), color)
-        d.line((x, y + 1, x + 9, y + 1), IVORY)
-    if soul >= threshold:
-        circle(d, 919, 121, 21, GOLD, INK, 2)
-        put(im, 919, 120, "魂", 23, WHITE)
-        put(im, clear_x + 26, 112, "通关", 11, WHITE, 1)
+        for y in (0, 96):
+            d.line((0, y, panel.width, y), GOLD, 3)
+    return panel
 
 
-def base_frame(take, layers):
+def song_title(chart):
+    tile = Image.new("RGBA", (450, 80))
+    d = ImageDraw.Draw(tile)
+    label(d, 439, 32, chart.title, 31, WHITE, "rm", 4, width=425)
+    label(d, 439, 62, f"{chart.course}   ★{chart.stars:g}", 18, WHITE, "rm", 2)
+    box = tile.getbbox()
+    return tile.crop(box), (500 + box[0], box[1])
+
+
+def base_frame(layers):
     im = Image.new("RGB", (W, H), INK)
     top, bottom = scenery()
     im.paste(top)
     im.paste(bottom, (0, 270))
-    for key, y in (("header", 0), ("scene", 270), ("footer", 270)):
+    for key, y, h in (("header", 0, 138), ("scene", 270, 270)):
         if key in layers:
-            im.paste(layers[key], (0, y), layers[key])
+            paste(im, layers[key], W / 2, y + h / 2)
     d = ImageDraw.Draw(im)
-    label(d, 934, 30, take.chart.title, 30, WHITE, "rm", 4, width=376)
-    label(
-        d,
-        934,
-        68,
-        f"{take.chart.course}   ★ {take.chart.stars:g}    /    AI {take.profile.level:g}",
-        16,
-        IVORY,
-        "rm",
-        2,
-    )
-    d.rounded_rectangle((151, 7, 265, 105), 10, "#b13e34", GOLD, 2)
-    for j, word in enumerate(("准确率", "良", "可", "不可", "连打")):
-        y = 18 + j * 19
-        d.rounded_rectangle(
-            (155, y - 8, 260, y + 8), 7, "#f78d62" if j % 2 == 0 else "#e5654b"
-        )
-        put(im, 179, y, word, 13, (GOLD, GOLD, WHITE, CYAN, IVORY)[j], 1)
-    gauge(im, take.clear_at)
+    d.rounded_rectangle((197, 4, 288, 88), 8, "#ee6c42", "#ffbd44", 2)
+    for j, (word, tint) in enumerate(
+        zip(("良率", "良", "可", "不可", "连打数"), (GOLD, GOLD, WHITE, CYAN, GOLD))
+    ):
+        y = 15 + j * 16
+        d.rounded_rectangle((200, y - 7, 246, y + 6), 7, "#ffbd99")
+        put(im, 223, y, word, 12, tint, 1)
     d.rectangle((0, 141, W, 269), INK)
-    d.rectangle((EDGE, 144, W, 240), "#29272e")
-    d.rectangle((EDGE, 244, W, 264), "#858083")
-    d.line((EDGE, 244, W, 244), "#bdb6ac")
-    if "target" in layers:
-        paste(im, layers["target"], X, Y)
-    else:
-        for radius in (24, 31):
-            circle(d, X, Y, radius, None, "#bab4a9", 2)
+    im.paste(lane_strip(False), (EDGE, 144))
+    d.rectangle((EDGE, 244, W, 264), "#888789")
     return im
+
+
+def crown(p, x, y, grade):
+    color = {"全良": "#ffe64e", "全连": "#ffb930", "通关": "#bbc7d4"}.get(
+        grade, "#918597"
+    )
+    for dx in (-29, 0, 29):
+        p.oval(x + dx, y - 17 - (8 if dx == 0 else 0), 6, 6, color, INK, 2)
+    p.poly(
+        [
+            (x + dx, y + dy)
+            for dx, dy in (
+                (-29, -16),
+                (-13, -4),
+                (0, -24),
+                (13, -4),
+                (29, -16),
+                (21, 17),
+                (-21, 17),
+            )
+        ],
+        color,
+        INK,
+        3,
+    )
+    p.box(x - 24, y + 15, 48, 8, color, 3, INK, 2)
+    p.oval(x, y + 4, 5, 6, RED, INK, 1)
+    if grade == "全良":
+        for j, color in enumerate(RAINBOW):
+            p.box(x - 21 + j * 5, y + 17, 5, 4, color)
 
 
 def result_frame(take, look, layers):
     p = Art(W, H, opaque=True)
     result_sky(p, layers.get("fuji"))
     s = take.final
-    p.box(-8, -6, W + 16, 79, "#fffdf2", 0, "#d88721", 3)
-    for side in (76, 884):
-        flower(p, side, 35, 20, "#ff8951", GOLD)
-        flower(p, side + 33, 47, 9, "#ffd255", RED)
-    p.text(480, 33, take.chart.title, 30, WHITE, 3, width=670)
-    p.box(26, 100, 512, 374, "#a45936", 24)
-    p.box(19, 93, 512, 374, IVORY, 24, INK, 5)
-    p.box(32, 289, 486, 166, "#f14c31", 14)
-    p.box(36, 107, 234, 89, RED, 14)
-    p.box(36, 107, 234, 26, "#c12c22", 10)
-    p.text(152, 118, "演 奏 得 分", 15, WHITE)
-    p.text(152, 162, f"{s.points:,}", 39, WHITE, 3, width=220)
-    p.text(152, 235, s.grade, 43, GOLD, 3, width=210)
-    p.text(152, 271, f"准确率   {s.accuracy:.2%}", 15, INK)
-    for j, (key, value, color) in enumerate(
+    p.box(-8, -6, W + 16, 89, "#fffdf7", 0, "#ffd873", 3)
+    for x in (70, 890):
+        flower(p, x, 43, 17, "#fd8254", GOLD)
+        flower(p, x + 28, 53, 8, "#ffa533", RED)
+    p.text(480, 39, take.chart.title, 32, WHITE, 3, width=705)
+    p.box(27, 126, 442, 373, "#c48240", 25)
+    p.box(20, 115, 442, 376, WHITE, 26, INK, 5)
+    p.box(22, 91, 122, 34, "#ac247a", 10, INK, 4)
+    p.text(82, 104, take.chart.label, 15, WHITE, 1.5, width=108)
+    p.box(30, 285, 421, 195, "#fb492c", 19)
+    for y in range(315, 472, 50):
+        for x in range(55, 450, 50):
+            flower(p, x, y, 20, "#f24024", "#ff6338")
+    p.box(30, 134, 421, 169, "#fff0eb")
+    p.box(38, 142, 213, 66, RED, 11)
+    p.box(38, 142, 213, 20, "#d73611", 8)
+    p.text(144, 150, "演奏得分", 14, WHITE)
+    p.text(144, 181, s.points, 36, WHITE, 3, width=196)
+    p.text(102, 242, s.grade, 40, GOLD, 3, width=124)
+    if s.total:
+        crown(p, 208, 240, s.grade)
+    p.text(143, 283, f"准确率   {s.accuracy:.2%}", 14, INK)
+    for j, (key, value, tint) in enumerate(
         (
             ("良", s.good, GOLD),
             ("可", s.ok, WHITE),
             ("不可", s.miss, CYAN),
-            ("连打", s.rolls + s.balloon_hits, IVORY),
-            ("最大连击", s.best, IVORY),
+            ("连打数", s.rolls + s.balloon_hits, GOLD),
+            ("最大连击", s.best, "#ff964a"),
         )
     ):
-        y = 122 + j * 35
-        p.box(281, y - 14, 233, 33, "#f0ded5" if not j % 2 else "#fffaf1", 6)
-        p.text(338, y, key, 18, color, 1.7)
-        p.text(460, y, value, 22, WHITE, 2)
-    p.box(208, 308, 294, 127, "#ffedd5", 19, INK, 3)
+        y = 158 + j * 31
+        p.box(258, y - 15, 186, 31, "#e1d8d6" if not j % 2 else "#fffafa", 4)
+        p.text(305, y, key, 17, tint, 1.8)
+        p.text(397, y, value, 21, WHITE, 2, width=81)
+    p.poly([(178, 415), (228, 375), (222, 420)], IVORY, INK, 3)
+    p.box(207, 323, 229, 139, "#ffefe1", 41, INK, 4)
+    p.box(214, 330, 215, 125, "#ffe2c1", 36, "#ffb064", 2)
     p.text(
-        355,
-        331,
-        f"{take.chart.label}   /   AI {take.profile.level:g}",
-        17,
-        INK,
-        width=268,
+        322,
+        354,
+        {
+            "全良": "全良达成！",
+            "全连": "全连达成！",
+            "通关": "通关成功！",
+            "未通关": "再接再厉！",
+        }.get(s.grade, s.grade),
+        23,
+        WHITE,
+        2.2,
+        width=190,
     )
-    p.line([(223, 349), (484, 349)], "#e39976", 2)
     p.text(
-        355, 369, f"黄条 {s.rolls} 击   气球 {s.balloon_hits} 击", 16, INK, width=259
+        322, 387, f"黄条 {s.rolls} 击   气球 {s.balloon_hits} 击", 14, INK, width=208
     )
-    p.text(355, 404, f"气球击破   {s.popped} / {take.balloons}", 19, WHITE, 2)
-    p.box(23, 482, 509, 36, "#301e39", 12)
-    p.text(277, 498, take.comment, 14, IVORY, width=485)
+    p.text(322, 416, f"气球击破   {s.popped} / {take.balloons}", 18, WHITE, 2)
+    p.text(322, 440, f"AI {take.profile.level:g}", 14, INK)
+    p.box(18, 506, 535, 26, "#322039", 13)
+    p.text(285, 517, take.comment, 14, IVORY, width=515)
     image = p.finish()
-    paste(image, plate(look, take.profile.level), 117, 431)
+    meter(image, 43, 132, 381, take.clear_at, s.soul, height=13)
+    paste(
+        image,
+        seal(s.soul >= take.clear_at, 0).resize((57, 57), Image.Resampling.LANCZOS),
+        431,
+        118,
+    )
+    paste(image, plate(look, take.profile.level), 106, 481)
     return image
 
 
@@ -309,10 +459,29 @@ class Playback(Timeline):
         look = normalize(look or {})
         chart = take.chart
         self.layers = theme.load(take.final.soul >= take.clear_at)
-        self.base = base_frame(take, self.layers)
-        self.panel = left_panel(take, look)
+        self.base = base_frame(self.layers)
+        self.title, self.title_location = song_title(take.chart)
+        self.credit = None
+        self.panel = left_panel(take, look, self.layers)
         self.look = look
-        self.hero = [portrait(look["colors"], i) for i in range(8)]
+        self.hero = self.layers.get("player") or [
+            portrait(look["colors"], i) for i in range(8)
+        ]
+        self.flying = {
+            k: (self.layers.get(k) or token(k, True)).resize(
+                (40, 40) if k in BIG else (34, 34), Image.Resampling.LANCZOS
+            )
+            for k in range(1, 5)
+        }
+        self.actors = [self.layers.get(f"dancer{i}") for i in range(5)]
+        self.entries = {3: [], 4: []}
+        prev = 3
+        for i, hit in enumerate(take.hits, 1):
+            state = take.states[i]
+            count = dancer_count(state.soul, take.clear_at)
+            for slot in range(prev, count):
+                self.entries[slot].append(hit.time)
+            prev = count
         self.fever = [t for t, _ in chart.fever]
         self.tempo = [t for t, _ in chart.tempo]
         self.beats = []
@@ -322,6 +491,7 @@ class Playback(Timeline):
             beat += (t - last) * bpm / 60
             self.beats.append(beat)
             bpm, last = new_bpm, t
+        self.words = syllables(chart.notes, self.beat)
 
     @cached_property
     def result(self):
@@ -337,7 +507,7 @@ class Playback(Timeline):
     def outro(self, t):
         im = self.result.copy()
         d = ImageDraw.Draw(im)
-        paste(im, self.hero[int(t * 8) % 8], 116, 350)
+        paste(im, self.hero[int(t * 8) % len(self.hero)], 116, 386)
         for j in range(25):
             x = 553 + ((j * 101 + int(16 * math.sin(j + t * 4))) % 396)
             y = 82 + (j * 83 + t * 67) % 387
@@ -354,28 +524,27 @@ class Playback(Timeline):
     def lane(self, im, t, beat, fever, hit, age):
         d = ImageDraw.Draw(im)
         if fever:
-            d.rectangle((EDGE, 144, W, 240), "#994121")
-            for y in (143, 240):
-                d.line((EDGE, y, W, y), GOLD, 3)
-            put(im, 408, 94, "GO-GO!", 18, GOLD)
-            for r in (31, 24):
-                circle(d, X, Y, r, None, "#ffc772", 2)
+            im.paste(lane_strip(True), (EDGE, 144))
+
+        if "target" in self.layers:
+            paste(im, self.layers["target"], X, Y)
+        else:
+            for r in (25, 31):
+                circle(d, X, Y, r, None, "#ffc772" if fever else "#bcb4b8", 2)
         start = bisect_left(self.lines, t - 0.45)
         for stamp, speed in self.take.chart.bars[
             start : min(start + 128, bisect_right(self.lines, t + 5))
         ]:
-            x = X + (stamp - t) * px_per_second(speed)
+            x = X + (stamp - t) * travel(speed)
             if EDGE < x < W:
                 d.line((x, 145, x, 239), "#a89892", 2)
-        if hit and age < 0.12 and hit.verdict != "不可":
-            circle(
-                d, X, Y, 29, CYAN if hit.note.kind in (2, 4) else "#ff7845", IVORY, 2
-            )
+        if hit and age < 0.2 and hit.verdict != "不可":
+            paste(im, burst(hit.verdict == "可", min(7, int(age * 40))), X, Y)
         prev_x = math.inf
         for note in reversed(self.upcoming(t)):
             if self.done.get(id(note), math.inf) <= t or not note.tap and note.end < t:
                 continue
-            v = px_per_second(note.speed)
+            v = travel(note.speed)
             x = round(X + (note.time - t) * v)
             if not note.tap:
                 x = max(X, x)
@@ -397,14 +566,46 @@ class Playback(Timeline):
                 d.line((x, Y - r + 5, right, Y - r + 5), IVORY, 2)
                 if not note.balloon:
                     d.line((x, 254, right, 254), INK, 4)
-            icon = self.layers.get(kind) or token(kind, beat % 1 < 0.28)
+            alt = beat % 1 < 0.35
+            icon = self.layers.get(("alt", kind)) if alt else None
+            icon = icon or self.layers.get(kind) or token(kind, alt)
             paste(im, icon, x, Y)
+            word = self.words[id(note)]
             if x + 20 <= prev_x:
-                word = WORDS[kind]
-                if x + 44 > prev_x:
-                    word = word[0]
-                put(im, x, 254, word, 14, WHITE, 1)
+                if "moji" in self.layers:
+                    paste(im, self.layers["moji"][word], x, 254)
+                else:
+                    put(im, x, 254, MOJI[word], 15, WHITE, 2)
             prev_x = x
+
+    def dancers(self, im, t, beat, step, soul, fever):
+        clear = soul >= self.take.clear_at
+        if clear and "clear" in self.layers:
+            paste(im, self.layers["clear"], W / 2, 405)
+        d = ImageDraw.Draw(im)
+        count = dancer_count(soul, self.take.clear_at)
+        for kind in reversed(range(count)):
+            x = (480, 294, 666, 112, 848)[kind]
+            offset = (0, 1, 7, 4, 2)[kind]
+            poses = self.actors[kind]
+            sprite = (
+                poses[step % len(poses)] if poses else troupe(kind, (step + offset) % 8)
+            )
+            jump = 0
+            if self.entries.get(kind):
+                entries = self.entries[kind]
+                since = t - entries[bisect_right(entries, t) - 1]
+                if since < 0.35:
+                    jump = round(37 * math.sin(math.pi * since / 0.35))
+            d.ellipse((x - 48, 493, x + 48, 503), "#481025")
+            paste(im, sprite, x, 508 - sprite.height / 2 - jump)
+        if fever or clear:
+            for j in range(18):
+                x = 25 + int((j * 217 + t * 20) % 900)
+                y = 290 + int((j * 31 + beat * 32) % 194)
+                star(d, x, y, 3 + 2 * math.sin(6 * t + j), IVORY if j % 2 else GOLD)
+        if "footer" in self.layers:
+            paste(im, self.layers["footer"], W / 2, 405)
 
     def frame(self, t):
         # The caller, not chart.duration, switches to the results. A verified
@@ -419,10 +620,30 @@ class Playback(Timeline):
         step = math.floor(beat * 4) % 8
         g = bisect_right(self.fever, t)
         fever = g and self.take.chart.fever[g - 1][1]
+        self.dancers(im, t, beat, step, stats.soul, fever)
         self.lane(im, t, beat, fever, hit, age)
         im.paste(self.panel, (0, 138))
-        paste(im, self.hero[step], 76, 73)
-        put(im, 78, 154, stats.points, 26, GOLD if fever else WHITE)
+        k = bisect_right(self.presses, t)
+        pose = step
+        if "player" not in self.layers:
+            # Let only actual inputs bring the mallet down. In a rest the fox
+            # keeps time with both sticks raised, even at level zero.
+            age_played = t - self.presses[k - 1] if k else math.inf
+            pose = (
+                ((2 if k % 2 else 6) + int(age_played / 0.05)) % 8
+                if age_played < 0.10
+                else (0 if step < 4 else 4)
+            )
+        paste(im, self.hero[pose % len(self.hero)], 108, 68)
+        put(im, 77, 155, stats.points, 26 if stats.points < 1_000_000 else 24, WHITE, 3)
+        if i and age < 0.45:
+            delta = stats.points - self.take.states[i - 1].points
+            if delta:
+                put(im, 86, 126 - 55 * age, delta, 21, "#ff832d", 2)
+            if hit.note.tap and hit.verdict != "不可":
+                ms = round(1000 * (hit.time - hit.note.time))
+                color = "#ff6464" if ms > 0 else "#69e5ff" if ms < 0 else WHITE
+                put(im, 199, 121, f"{ms:+d}ms", 17, color, 2)
         for j, value in enumerate(
             (
                 f"{stats.accuracy:.1%}",
@@ -432,10 +653,10 @@ class Playback(Timeline):
                 stats.rolls + stats.balloon_hits,
             )
         ):
-            text = lettering(value, 13, WHITE, 1)
-            im.paste(text, (257 - text.width, 18 + 19 * j - text.height // 2), text)
-        fill_gauge(im, stats.soul, beat, self.take.clear_at)
-        k = bisect_right(self.presses, t)
+            text = lettering(value, 11, WHITE, 1)
+            im.paste(text, (284 - text.width, 15 + 16 * j - text.height // 2), text)
+        meter(im, 369, 141, 509, self.take.clear_at, stats.soul, int(beat * 12))
+        paste(im, seal(stats.soul >= self.take.clear_at, step), 916, 121)
         press = 0
         if k and t - self.presses[k - 1] < 0.09:
             press = 1 + (k % 2) + 2 * (self.played[k - 1].note.kind in (2, 4))
@@ -445,66 +666,92 @@ class Playback(Timeline):
                 flash_drum(im, 200, 195, press)
         else:
             paste(im, drum(press), 200, 203)
-        if stats.combo >= 2:
-            put(
-                im,
-                200,
-                188,
-                stats.combo,
-                24 if stats.combo < 1000 else 17,
-                GOLD if stats.combo >= 50 else WHITE,
+        if stats.combo >= 10:
+            font_size = 29 if stats.combo < 100 else 26 if stats.combo < 1000 else 20
+            tone = (
+                GOLD
+                if stats.combo >= 100
+                else "#ccecff"
+                if stats.combo >= 50
+                else WHITE
             )
-            put(im, 200, 211, "连击", 12, WHITE, 1)
-        if hit and age < 0.33:
-            self.feedback(im, hit, age)
-        # Each performer has its own phase. A hit's arc ends at the soul seal.
-        for kind, cx, offset in ((1, 246, 3), (2, 714, 5), (0, 480, 0)):
-            d.ellipse((cx - 56, 490, cx + 56, 499), "#471931")
-            paste(im, troupe(kind, (step + offset) % 8), cx, 398)
-        if fever or stats.soul >= self.take.clear_at:
-            for j in range(18):
-                x = 25 + int((j * 217 + t * 20) % 900)
-                y = 290 + int((j * 31 + beat * 32) % 194)
-                star(d, x, y, 3 + 2 * math.sin(6 * t + j), IVORY if j % 2 else GOLD)
+            put(
+                im, 200, 186, stats.combo, font_size + (2 if age < 0.06 else 0), tone, 3
+            )
+            put(im, 200, 211, "コンボ", 13, WHITE, 1)
+            if stats.combo >= 100:
+                star(d, 168, 180 + 7 * math.sin(t * 12), 5, WHITE)
+                star(d, 232, 180 - 7 * math.sin(t * 12), 4, GOLD)
         for last in self.played[max(k - 8, bisect_left(self.presses, t - 0.41)) : k]:
             if not last.note.tap:
                 continue
-            f = (t - last.time) / 0.41
-            if 0.055 < f < 1:
+            f = max(0, (t - last.time - 0.048) / 0.362)
+            if 0 <= f < 1:
                 x = X + (919 - X) * f
-                y = Y - 71 * f - 107 * math.sin(f * math.pi)
-                circle(d, x, y, 7, RED if last.note.kind in (1, 3) else CYAN, IVORY, 2)
+                y = Y - 71 * f - 126 * math.sin(f * math.pi)
+                paste(im, self.flying[last.note.kind], x, y)
+        # Keep text above crossing notes. The roll counter has its own space.
+        im.paste(self.title, self.title_location, self.title)
+        if fever:
+            put(im, 455, 90, "GO-GO!", 19, GOLD)
+        if hit and age < 0.33:
+            self.feedback(im, hit, age)
+        if self.credit:
+            mark, xy = self.credit
+            im.paste(mark, xy, mark)
         return im
 
     def feedback(self, im, hit, age):
-        d = ImageDraw.Draw(im)
-        color = {"可": WHITE, "不可": "#98cfff", "击破": CYAN}.get(hit.verdict, GOLD)
-        if hit.verdict != "不可" and age < 0.18:
-            for j in range(22):
-                a = math.tau * j / 22 + age
-                cs, sn = math.cos(a), math.sin(a)
-                r = 27 + age * 112
-                end = r + 14 * (1 - age / 0.18)
-                d.line((X + r * cs, Y + r * sn, X + end * cs, Y + end * sn), color, 3)
-                circle(
-                    d, X + (end + 4) * cs, Y + (end + 4) * sn, 2, RED if j % 2 else GOLD
-                )
+        color = {"可": WHITE, "不可": "#79bdff", "击破": CYAN}.get(hit.verdict, GOLD)
         word = hit.verdict
         if hit.count and word != "击破":
-            number = hit.count
-            if hit.note.balloon and hit.note.target:
-                number = hit.note.target - number
-            put(im, X, 102, word, 15, WHITE)
-            word = number
+            number = (
+                hit.note.target - hit.count
+                if hit.note.balloon and hit.note.target
+                else hit.count
+            )
+            d = ImageDraw.Draw(im)
+            d.rounded_rectangle((304, 28, 399, 94), 18, IVORY, INK, 3)
+            put(im, 351, 46, word, 15, WHITE, 2)
+            put(im, 351, 73, number, 24, RED, 2)
+            return
         put(
             im,
             X,
-            131 - min(0.15, age) * 40,
+            132 - min(0.13, age) * 63,
             word,
-            26 if len(str(word)) < 4 else 18,
+            31 if len(word) == 1 else 24,
             color,
             3,
         )
+
+
+@lru_cache(maxsize=16)
+def burst(ok, step):
+    """Cache the short judge flash, including a bright centre and fading rim."""
+    p = Art(132, 132)
+    scale = 0.86 + 0.14 * math.sin(step * math.pi / 7)
+    alpha = 255 - max(0, step - 3) * 48
+    for j in range(32):
+        a = math.tau * (j + step * 0.032) / 32
+
+        def point(r, a=a):
+            return 66 + math.cos(a) * r * scale, 66 + math.sin(a) * r * scale
+
+        for r1, r2, width, tone in (
+            (25, 57, 4, (255, 111, 15)),
+            (25, 48, 3, (255, 198, 30)),
+            (26, 35, 2, (255, 250, 145)),
+        ):
+            p.line(
+                [point(r1), point(r2)],
+                (240, 248, 255, alpha) if ok else (*tone, alpha),
+                width,
+            )
+        p.oval(
+            *point(59), 3.7, 3.7, (162, 220, 255, alpha) if ok else (255, 56, 29, alpha)
+        )
+    return p.finish()
 
 
 def preview(look, theme, level=8):

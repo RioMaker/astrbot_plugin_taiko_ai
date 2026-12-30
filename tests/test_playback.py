@@ -299,3 +299,96 @@ def test_cancel_during_light_render(tmp_path):
             progress=lambda _: cancel.set(),
         )
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        ("1111,", [0, 0, 0, 0]),
+        ("11100000,", [1, 2, 0]),
+        ("12120000,", [1, 4, 1, 3]),
+        ("#BPMCHANGE 60\n#SCROLL 2\n1110222000000000,", [1, 2, 0, 4, 4, 3]),
+        ("1111111111100000,", [1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 0]),
+        ("60000008,\n70000008,\n90000008,", [8, 9, 11]),
+    ],
+)
+def test_note_captions_follow_beats(body, expected):
+    chart = parse(f"BPM:120\n#START\n{body}\n#END".encode())
+    play = Playback(perform(chart, Profile(15.5), arcade=True), Theme())
+    assert [play.words[id(n)] for n in chart.notes] == expected
+
+
+def test_measure_travel_dancer_entries_and_seeking():
+    from ..playback import W, X, dancer_count, travel
+
+    for bpm in (90, 120, 150, 220):
+        assert travel(6 * bpm) * 240 / bpm == pytest.approx(W - X)
+    assert [dancer_count(s, 0.8) for s in (0, 0.39, 0.4, 0.79, 0.8, 1)] == [
+        3,
+        3,
+        4,
+        4,
+        5,
+        5,
+    ]
+    play = Playback(demo(), Theme())
+    assert play.entries[3][0] < play.entries[4][0]
+    after = play.entries[4][0] + 0.13
+    final = play.frame(after)
+    play.frame(0)
+    assert play.frame(after).tobytes() == final.tobytes()
+
+
+def test_custom_pack_overrides_and_sprite_rows(tmp_path, monkeypatch):
+    from .. import theme
+
+    bundled = tmp_path / "packed"
+    monkeypatch.setattr(theme, "BUNDLED", bundled)
+    assert not Theme.read({}).paths
+    row = Image.new("RGBA", (128, 16))
+    for i in range(8):
+        row.paste((25 * i, 10, 20, 255), (16 * i, 0, 16 * (i + 1), 16))
+    row.save(resource(bundled, "player"))
+    row.save(resource(bundled, "dancer0"))
+    for layer, color, size in (
+        ("header_png", "green", (960, 138)),
+        ("scene_png", "red", (960, 270)),
+        ("clear_png", "blue", (960, 270)),
+    ):
+        Image.new("RGBA", size, color).save(resource(bundled, layer))
+    footer = Image.new("RGBA", (960, 270))
+    footer.paste("yellow", (0, 245, 960, 270))
+    footer.save(resource(bundled, "footer_png"))
+    art = Playback(demo(), Theme.read({}))
+    start = art.frame(0)
+    assert start.getpixel((12, 32)) == (0, 128, 0)
+    assert start.getpixel((11, 482)) == (255, 0, 0)
+    assert start.getpixel((108, 65)) == (0, 10, 20)
+    assert art.frame(0.1).getpixel((108, 65)) == (25, 10, 20)
+    assert art.frame(0.1).getpixel((480, 400)) == (25, 10, 20)
+    finish = art.frame(art.take.chart.duration)
+    assert finish.getpixel((11, 482)) == (0, 0, 255)
+    assert finish.getpixel((11, 520)) == (255, 255, 0)
+    mount = tmp_path / "custom"
+    resource(mount, "scene").write_bytes(simple_band((70, 90, 110, 255)))
+    assert set(Theme.read({"theme_dir": str(mount)}).paths) == {"scene"}
+
+
+def test_caption_badge_and_alt_atlas_rows(tmp_path):
+    for key, w, h, rows in (("moji", 256, 48, 12), ("badge", 132, 96, 7)):
+        sheet = Image.new("RGB", (w, rows * h))
+        for i in range(rows):
+            sheet.paste((i * 10, 100, 45), (0, i * h, w, (i + 1) * h))
+        sheet.save(resource(tmp_path, key))
+    atlas = Image.new("RGBA", (384, 2304))
+    atlas.paste("blue", (192, 0, 384, 192))
+    atlas.save(resource(tmp_path, "atlas"))
+    pack = Theme.read({"theme_dir": str(tmp_path)})
+    layers = pack.load(False)
+    assert layers["moji"][9].getpixel((64, 12)) == (90, 100, 45, 255)
+    assert layers["badge"][4].getpixel((32, 24)) == (40, 100, 45, 255)
+    assert layers["alt", 1].getpixel((48, 48)) == (0, 0, 255, 255)
+    assert ("alt", 2) not in layers
+    Image.new("RGB", (256, 20)).save(resource(tmp_path, "moji"))
+    with pytest.raises(Problem, match="moji.png"):
+        pack.load(False)

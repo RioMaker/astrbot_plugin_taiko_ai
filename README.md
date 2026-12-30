@@ -5,7 +5,7 @@
 ## 安装和首次试奏
 
 1. 在 AstrBot 插件管理中导入插件 ZIP，或将本仓库放在 `data/plugins/astrbot_plugin_taiko_ai/`，让 AstrBot 安装[依赖](requirements.txt)并加载插件。
-2. 齿轮配置的「演奏界面」选「OurTaikoPlay 轻量」，「轻量主题素材目录」先留空。默认 30 FPS，低配置服务器可选 20 FPS。升级到 0.9.0 时，旧值 `OurTaikoPlay` 自动按轻量模式处理，已选的「内置舞台」则保持不变。
+2. 齿轮配置的「演奏界面」选「OurTaikoPlay 轻量」，「轻量主题素材目录」先留空。默认 30 FPS，低配置服务器可选 20 FPS。从 0.8.x 升级时，旧值 `OurTaikoPlay` 自动按轻量模式处理，已选的「内置舞台」则保持不变。
 3. 在「扩展功能 → 太鼓 AI 演奏」点击「选择示例」，再点「生成演奏视频」。也可以用 AstrBot 管理员账号发送 `/aiplay 示例 段位=9.5`。[练习谱](assets/demo.tja)离线可用。
 4. 试奏完成后可直接预览和下载。聊天端会先收到准备提示，随后是视频与成绩。若平台不接受视频，请在面板生成并下载。
 
@@ -13,21 +13,31 @@
 
 ## 轻量主题与本机素材
 
-[演奏画面](playback.py)沿用 OurTaikoPlay 单人演奏的布局，采用插件自绘的[祭典舞台与二维角色](festival.py)。画面随节拍、变速和 Go-Go 变化，显示判定、分数、连击、魂量表、连打和气球，片尾保留 4 秒动态结算。内置画面和合成鼓声随插件提供。
+[演奏画面](playback.py)沿用 OurTaikoPlay 单人演奏的布局，采用插件自绘的[祭典舞台与二维角色](festival.py)。鼓点下方的假名按节拍分组。普通音符击中后显示加分和相对谱面的出手时差，负数表示提前。连击从 10 开始显示，50 连击变银色，100 连击变金色。伴舞从 3 位开始，魂量达到通关线的一半及通关时各增加 1 位。片尾保留 4 秒动态结算。
 
 在「主题预览与配色」中可以设置名称、称号和三种颜色。预览使用练习谱，当前选择直接用于面板生成的视频。点「存为插件默认」后聊天也会使用这套设置。原有的游戏装扮部件会保留，轻量模式不启动试穿进程，也不请求云端装扮。
 
-要加载自己有权使用的主题素材，在 `theme_dir` 填写 OurTaikoPlay 工程或其 `Assets/OurTaiko` 目录的绝对路径。容器中可只读挂载这个目录。[加载器](theme.py)仅按下表查找相对路径，缺少的图层使用内置画面。
+### 加载自备主题
 
-| 相对于 `Assets/OurTaiko` 的路径 | 用途 |
+从 0.10.0 起，主题可直接随插件安装。将自己制作或有权使用的文件放进插件的 `assets/ourtaiko/`，与插件一起打包即可，服务器上将 `theme_dir` 留空。需要独立保存主题时，也可以将 `theme_dir` 指向主题文件夹或 OurTaikoPlay 源码工程的绝对路径。该目录优先于随插件安装的主题，容器中可只读挂载。
+
+[加载器](theme.py)按下表的相对路径读取。主题目录可只提供部分文件，其他图层由插件绘制。传入完整源码工程时，从其 `Assets/OurTaiko/` 开始查找。
+
+| 主题目录下的文件 | 用途 |
 | --- | --- |
-| `Art/game/notes/notes_atlas.png` | 音符图集，使用 192 像素单元的布局 |
+| `player.png` | 演奏和结算共用的角色。自备角色保留图像原配色，面板的三色设置用于内置鼓手 |
+| `dancers/0.png` 至 `dancers/4.png` | 按中、左、右、最左、最右分配伴舞 |
+| `header.png`、`scene.png`、`clear.png`、`footer.png` | 上景、下景、通关景和前景。上景建议 960 × 138，其余 960 × 270，前景最后叠加 |
+| `Resources/Stage/{header,scene,clear,footer}/common_0.otanim` | OTAN v1 对应图层的首帧。通关景读取 clear 和 top，其他图层读取 normal 和 top。同层提供 PNG 时优先使用 PNG |
+| `Art/game/notes/notes_atlas.png` | 192 像素单元的音符图集，支持第二列的节拍表情 |
+| `Art/game/notes/moji.png`、`Art/game/lane/lane_difficulty.png` | 鼓点假名、难度图标 |
 | `Art/game/lane/drum.png`、`Art/game/lane/lane_hit_circle.png` | 鼓面、判定圈 |
-| `Resources/Stage/{header,scene,footer}/common_0.otanim` | 上景、下景、台座。仅读取 OTAN v1 中 normal 和 top 图层的首帧，角色与特效由插件绘制 |
 | `Art/result/background/bg_fuji.png`、`bg_fuji_clear.png` | 结算背景及通关版本 |
 | `Audio/don.ogg`、`Audio/ka.ogg` | 一对鼓面与鼓边音效，各取开头最多 1 秒 |
 
-目录必须包含至少一份可用素材。只有 Git LFS 指针的源码目录无法使用，清空配置即可恢复内置画面。插件不会下载或解包游戏资源，安装包不含游戏美术、音效、歌曲或谱库。轻量模式不加载游戏的三维装扮，外部舞台仅支持上表所列图层。
+角色和伴舞均可使用单张透明 PNG，也可以将 8 个正方形动作帧横向排成一张宽高比为 8:1 的 PNG，每两拍循环一次。打开「主题预览与配色」即可检查效果，无需先生成视频。
+
+主题目录必须包含至少一份可用素材。Git LFS 指针、游戏安装包和 Unity 资源包不能直接充当主题。插件不会下载或解包游戏资源。默认安装包提供自绘画面与合成鼓声，不含游戏美术、游戏音效、歌曲或谱库。轻量模式不读取游戏的三维装扮。
 
 ## 聊天权限与帮助
 

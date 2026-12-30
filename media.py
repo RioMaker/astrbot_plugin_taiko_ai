@@ -388,13 +388,15 @@ def render(
         completed = folder / "output.mp4"
         video = completed if theme else folder / "visual.mp4"
         if theme:
-            # Blend credits only twice. Unlike a native recording, both streams
-            # are available up front so FFmpeg can mux the audio in one pass.
+            # Keep credits above custom foreground layers. The complete audio
+            # track is ready, so FFmpeg can mux it during the video pass.
             with Image.open(overlay) as mark:
-                for background in (stage.base, stage.result):
-                    background.paste(
-                        mark, (W - mark.width - 12, H - mark.height - 7), mark
-                    )
+                xy = W - mark.width - 12, H - mark.height - 7
+                stage.result.paste(mark, xy, mark)
+                if "footer" in stage.layers or "clear" in stage.layers:
+                    stage.credit = (mark.copy(), xy)
+                else:
+                    stage.base.paste(mark, xy, mark)
             inputs = audio_options(track, comment)
         else:
             base = "vflip" if player else "null"
