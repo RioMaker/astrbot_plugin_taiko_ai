@@ -56,11 +56,7 @@ def stamp(
             else "画面与音效 OurTaikoPlay / YataiDON"
         )
     if theme:
-        line = (
-            "主题素材 OurTaikoPlay · 太鼓 AI"
-            if theme.paths
-            else "画面参考 OurTaikoPlay · 太鼓 AI"
-        )
+        line = "画面 OurTaikoPlay · 太鼓 AI"
     lines = [line]
     fallback = "音乐  本地曲库" if matched else "音乐  用户上传"
     if music:
@@ -80,8 +76,10 @@ def stamp(
         )
     path = folder / "credits.png"
     image.save(path)
-    if theme and theme.paths:
-        lines.append("主题素材 OurTaikoPlay / YataiDON · " + theme.sound)
+    if theme:
+        lines.append("UI: OurTaikoPlay (OurTaiko) · GPL-3.0 · " + theme.sound)
+        if theme.paths:
+            lines.append("主题素材 OurTaikoPlay / YataiDON")
     if native:
         lines.append("舞台来源 OurTaikoPlay · YataiDON (Yono / Yonokid) · PyTaikoGreen")
     return path, " | ".join(lines)

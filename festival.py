@@ -1,4 +1,4 @@
-"""Original festival illustrations for the direct renderer. No game files required."""
+"""Festival illustrations and bundled OurTaikoPlay UI for the direct renderer."""
 
 from __future__ import annotations
 
@@ -7,7 +7,8 @@ from functools import lru_cache
 
 from PIL import Image, ImageColor, ImageDraw, ImageFilter
 
-from .stage import W, fitted
+from .performance import ASSETS
+from .stage import W, fitted, paste
 
 INK = "#211626"
 IVORY = "#fff4d9"
@@ -15,6 +16,16 @@ GOLD = "#ffd346"
 RED = "#ff5034"
 CYAN = "#62dbdf"
 WHITE = "#ffffff"
+
+
+@lru_cache(maxsize=32)
+def ui_tile(name, size=None):
+    """Load the fixed, build-time sprites in assets/open_ui. Callers share read-only tiles."""
+    with Image.open(ASSETS / "open_ui" / f"{name}.png", formats=["PNG"]) as source:
+        tile = source.convert("RGBA")
+    if size and size != tile.size:
+        return tile.resize(size, Image.Resampling.LANCZOS)
+    return tile
 
 
 class Art:
@@ -169,15 +180,10 @@ def header():
     return p.finish()
 
 
-def lantern(p, x, y, r, fill):
+def lantern(p, x, y, r):
     p.line([(x, y - 29), (x, y)], INK, 1.5)
-    p.oval(x, y, r, r * 1.2, fill, "#6d2438", 1.5)
-    for j in range(-2, 3):
-        w = r * (0.92 - 0.04 * j * j)
-        p.line([(x - w, y + r * j * 0.36), (x + w, y + r * j * 0.36)], "#ea6938")
-    p.oval(x - r * 0.45, y - r * 0.28, r * 0.17, r * 0.54, "#fff0a7")
-    for side in (-1, 1):
-        p.box(x - r * 0.56, y + side * r * 1.12 - 2, r * 1.12, 4, INK, 1)
+    tile = ui_tile("lantern", (2 * r * p.s, 3 * r * p.s))
+    paste(p.image, tile, x * p.s, y * p.s)
 
 
 def shop(p, cx, i):
@@ -232,7 +238,7 @@ def shop(p, cx, i):
         p.oval(xx + 2, 392, 3, 1, GOLD)
     for side in (-1, 1):
         flower(p, cx + 92 * side, 341, 9, GOLD, shade)
-        lantern(p, cx + side * 76, 385, 12, "#ff5535")
+        lantern(p, cx + side * 76, 385, 12)
     for j in range(11):
         xx = x + 32 + 16 * j
         if i == 0:
@@ -281,7 +287,7 @@ def night_market():
             dx = 14 + j * 36
             xx, y = x + dx, cable(dx) + 7
             if j in (1, 7):
-                lantern(p, xx, y + 8, 14, "#fc4324")
+                lantern(p, xx, y + 8, 14)
             else:
                 tone = ("#fff745", "#ff9242", "#7ef5ff", "#ff789f", "#ccff85")[
                     (i + j) % 5

@@ -17,8 +17,8 @@ from .. import media
 from ..appearance import normalize
 from ..chart import Problem, parse
 from ..ourtaiko import CAPTURE, LIGHT, player_path, renderer_name
-from ..performance import ASSETS, Profile, perform
-from ..playback import Playback
+from ..performance import ASSETS, Profile, Stats, perform
+from ..playback import Playback, combo_tile, flames, rate_tenths, rate_tile
 from ..service import Studio
 from ..theme import FILES, Theme
 from .test_video import make_wave
@@ -93,7 +93,7 @@ async def test_upgraded_studio_has_no_game_dependency(tmp_path, monkeypatch):
         )
         assert all(
             word in decoded.stderr.decode()
-            for word in ("OurTaikoPlay", "20 fps", "h264", "aac", "960x540")
+            for word in ("OurTaikoPlay", "GPL-3.0", "20 fps", "h264", "aac", "960x540")
         )
         studio.dressing.resolve.assert_not_called()
         studio.fitting.still.assert_not_called()
@@ -139,6 +139,73 @@ def test_tempo_gogo_and_long_note_timing():
     popped = next(hit for hit in play.take.hits if hit.verdict == "击破")
     assert play.done[id(popped.note)] < popped.note.end
     assert play.outro(0).tobytes() != play.outro(1.25).tobytes()
+
+
+def test_judge_rate_truncates_half_credit_and_starts_at_full():
+    assert rate_tenths(Stats()) == 1000
+    assert rate_tenths(Stats(good=1, ok=1, miss=1)) == 500
+    assert rate_tenths(Stats(good=2, miss=1)) == 666
+    assert rate_tenths(Stats(good=1999, ok=1)) == 999
+    assert rate_tile(999).tobytes() != rate_tile(1000).tobytes()
+
+
+def test_gogo_overlay_loops_and_keeps_judge_centre_clear():
+    assert flames(0).getpixel((64, 76))[3] == 0
+    assert flames(0).tobytes() != flames(1).tobytes()
+    chart = parse(b"BPM:120\n#START\n#GOGOSTART\n0000,\n#GOGOEND\n0001,\n#END")
+    play = Playback(perform(chart, Profile(15.5), arcade=True), Theme())
+
+    def ring(t):
+        return play.frame(t).crop((256, 146, 360, 235)).tobytes()
+
+    # At exactly zero the moving bar line crosses the ring.
+    first = ring(0.25)
+    assert first != ring(0.35)
+    assert first != ring(2.25)
+    assert first == ring(0.75) == ring(0.25)
+
+
+def test_combo_announcement_ignores_roll_hits_and_can_seek():
+    body = ("1111111111,\n" * 5 + "50000008,\n") * 4
+    chart = parse(f"BPM:120\n#START\n{body}#END".encode())
+    play = Playback(perform(chart, Profile(15.5), arcade=True), Theme())
+    assert [count for _, count in play.milestones] == [50, 100, 200]
+    start = play.milestones[0][0]
+    # The roll counter and the announcement have distinct areas on screen.
+    frame = play.frame(start + 0.4)
+    centre = (401, 28)
+    assert frame.getpixel(centre) == combo_tile(50).getpixel((100, 25))[:3]
+    assert frame.getpixel((314, 74)) != play.base.getpixel((314, 74))
+    blank = Image.new("RGB", frame.size)
+    play.announce(blank, start + 1.8)
+    assert blank.getbbox() is None
+    play.announce(blank, start + 0.05)
+    assert blank.getbbox() is not None
+    assert play.frame(start + 0.4).tobytes() == frame.tobytes()
+
+
+def test_bundled_result_crowns_are_distinct_and_not_shown_on_failure():
+    from ..festival import ui_tile
+
+    take = demo()
+    for stats, sprite in (
+        (Stats(good=3), "crown_dfc"),
+        (Stats(good=2, ok=1), "crown_fc"),
+        (Stats(good=2, miss=1, cleared=True), "crown_clear"),
+        (Stats(miss=2), None),
+        (Stats(rolls=10), None),
+    ):
+        take.states[-1] = stats
+        crown = Playback(take, Theme()).result.crop((172, 212, 244, 272))
+        if sprite:
+            source = ui_tile(sprite)
+            assert source.size == (144, 120)
+            assert crown.getpixel((36, 32)) == pytest.approx(
+                source.getpixel((72, 64))[:3], abs=3
+            )
+        else:
+            # No crown to the right of the centred grade.
+            assert crown.getpixel((66, 42)) == (255, 240, 235)
 
 
 def simple_band(color):

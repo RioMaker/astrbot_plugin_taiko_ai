@@ -24,6 +24,7 @@ from .festival import (
     result_sky,
     scenery,
     troupe,
+    ui_tile,
 )
 from .stage import H, Timeline, W, circle, fitted, label, paste, star
 
@@ -45,6 +46,8 @@ MOJI = (
     "くすだま",
 )
 DEFAULT_MOJI = {1: 0, 2: 3, 3: 5, 4: 6, 5: 7, 6: 8, 7: 9, 9: 11}
+NOTE_BASES = {1: "red", 2: "blue", 3: "red", 4: "blue", 7: "balloon", 9: "balloon"}
+CROWNS = {"通关": "crown_clear", "全连": "crown_fc", "全良": "crown_dfc"}
 RAINBOW = (
     "#ff5786",
     "#ff8437",
@@ -129,17 +132,8 @@ def token(kind, open_mouth):
     big = kind in BIG
     p = Art(80 if big else 52, 80 if big else 52, 3)
     r = p.size[0] / 2
-    shade = (
-        RED
-        if kind in (1, 3)
-        else CYAN
-        if kind in (2, 4)
-        else "#ff9c52"
-        if kind in (7, 9)
-        else GOLD
-    )
-    p.oval(r, r, r - 1, r - 1, "#fff8e4", INK, 2.6)
-    p.oval(r, r, r - 6.5, r - 6.5, shade)
+    base = NOTE_BASES.get(kind, "roll")
+    p.image.paste(ui_tile(f"note_{base}", p.image.size))
     for sign in (-1, 1):
         ex = r + sign * r * 0.31
         ey = r - r * 0.1
@@ -151,7 +145,7 @@ def token(kind, open_mouth):
             ey + 0.28 * r,
             r * 0.09,
             r * 0.05,
-            "#ffb177" if shade != CYAN else "#ecfaff",
+            "#ecfaff" if base == "blue" else "#ffb177",
         )
     if open_mouth:
         p.oval(r, r * 1.23, r * 0.21, r * 0.19, INK)
@@ -334,48 +328,73 @@ def base_frame(layers):
     for key, y, h in (("header", 0, 138), ("scene", 270, 270)):
         if key in layers:
             paste(im, layers[key], W / 2, y + h / 2)
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle((197, 4, 288, 88), 8, "#ee6c42", "#ffbd44", 2)
+    paste(im, ui_tile("judges", (94, 87)), 243, 46.5)
     for j, (word, tint) in enumerate(
         zip(("良率", "良", "可", "不可", "连打数"), (GOLD, GOLD, WHITE, CYAN, GOLD))
     ):
         y = 15 + j * 16
-        d.rounded_rectangle((200, y - 7, 246, y + 6), 7, "#ffbd99")
-        put(im, 223, y, word, 12, tint, 1)
+        put(im, 218 if j == 0 else 222, y, word, 12, tint, 1)
+    d = ImageDraw.Draw(im)
     d.rectangle((0, 141, W, 269), INK)
     im.paste(lane_strip(False), (EDGE, 144))
     d.rectangle((EDGE, 244, W, 264), "#888789")
     return im
 
 
-def crown(p, x, y, grade):
-    color = {"全良": "#ffe64e", "全连": "#ffb930", "通关": "#bbc7d4"}.get(
-        grade, "#918597"
-    )
-    for dx in (-29, 0, 29):
-        p.oval(x + dx, y - 17 - (8 if dx == 0 else 0), 6, 6, color, INK, 2)
-    p.poly(
-        [
-            (x + dx, y + dy)
-            for dx, dy in (
-                (-29, -16),
-                (-13, -4),
-                (0, -24),
-                (13, -4),
-                (29, -16),
-                (21, 17),
-                (-21, 17),
-            )
-        ],
-        color,
-        INK,
-        3,
-    )
-    p.box(x - 24, y + 15, 48, 8, color, 3, INK, 2)
-    p.oval(x, y + 4, 5, 6, RED, INK, 1)
-    if grade == "全良":
-        for j, color in enumerate(RAINBOW):
-            p.box(x - 21 + j * 5, y + 17, 5, 4, color)
+def rate_tenths(stats):
+    # JudgeCounterView starts at 100% and truncates after the tenths digit.
+    if not stats.total:
+        return 1000
+    return (2 * stats.good + stats.ok) * 500 // stats.total
+
+
+@lru_cache(maxsize=128)
+def rate_tile(tenths):
+    """Right-align the smaller decimal and percent glyphs on the digits' baseline."""
+    whole, fraction = divmod(tenths, 10)
+    p = Art(48, 16, 4)
+    baseline = 13 * p.s
+    x = p.image.width - p.s
+    for name, number, px in (("percent", fraction, 10), ("dot", whole, 12)):
+        glyph = ui_tile(f"rate_{name}", (36 if name == "percent" else 16, 50))
+        x -= glyph.width
+        p.image.alpha_composite(glyph, (x, baseline - 41))
+        value, face = fitted(str(number), px * p.s)
+        p.d.text(
+            (x, baseline),
+            value,
+            font=face,
+            fill=WHITE,
+            anchor="rs",
+            stroke_width=p.s,
+            stroke_fill=INK,
+        )
+        x -= round(face.getlength(value))
+    return p.finish()
+
+
+@lru_cache(maxsize=8)
+def flames(step):
+    """A short loop behind the judge ring. All animation uses the chart clock."""
+    image = Image.new("RGBA", (128, 120))
+    d = ImageDraw.Draw(image)
+    circle(d, 64, 76, 40, "#ff7c15", "#f1390f", 3)
+    for index in range(-3, 4):
+        phase = math.tau * (step + index * 3) / 8
+        height = 51 - abs(index) * 4 + round(7 * math.sin(phase))
+        fire = ui_tile("fire").resize((32, height), Image.Resampling.LANCZOS)
+        x = 48 + 15 * index + round(2 * math.cos(phase))
+        image.alpha_composite(fire, (x, 60 + 3 * index**2 - height))
+    circle(d, 64, 76, 34, (0, 0, 0, 0), "#ffde39", 3)
+    return image
+
+
+@lru_cache(maxsize=16)
+def combo_tile(combo):
+    p = Art(200, 54)
+    p.image.paste(ui_tile("combo", p.image.size))
+    p.text(100, 22, f"{combo} コンボ!", 23 if combo < 1000 else 20, WHITE, 2)
+    return p.finish()
 
 
 def result_frame(take, look, layers):
@@ -400,9 +419,11 @@ def result_frame(take, look, layers):
     p.box(38, 142, 213, 20, "#d73611", 8)
     p.text(144, 150, "演奏得分", 14, WHITE)
     p.text(144, 181, s.points, 36, WHITE, 3, width=196)
-    p.text(102, 242, s.grade, 40, GOLD, 3, width=124)
-    if s.total:
-        crown(p, 208, 240, s.grade)
+    if s.grade in CROWNS:
+        p.text(102, 242, s.grade, 40, GOLD, 3)
+        paste(p.image, ui_tile(CROWNS[s.grade]), 208 * p.s, 242 * p.s)
+    else:
+        p.text(144, 242, s.grade, 40, GOLD, 3, width=192)
     p.text(143, 283, f"准确率   {s.accuracy:.2%}", 14, INK)
     for j, (key, value, tint) in enumerate(
         (
@@ -417,9 +438,7 @@ def result_frame(take, look, layers):
         p.box(258, y - 15, 186, 31, "#e1d8d6" if not j % 2 else "#fffafa", 4)
         p.text(305, y, key, 17, tint, 1.8)
         p.text(397, y, value, 21, WHITE, 2, width=81)
-    p.poly([(178, 415), (228, 375), (222, 420)], IVORY, INK, 3)
-    p.box(207, 323, 229, 139, "#ffefe1", 41, INK, 4)
-    p.box(214, 330, 215, 125, "#ffe2c1", 36, "#ffb064", 2)
+    paste(p.image, ui_tile("bubble"), 310 * p.s, 393 * p.s)
     p.text(
         322,
         354,
@@ -475,9 +494,15 @@ class Playback(Timeline):
         }
         self.actors = [self.layers.get(f"dancer{i}") for i in range(5)]
         self.entries = {3: [], 4: []}
+        self.milestones = []
         prev = 3
         for i, hit in enumerate(take.hits, 1):
             state = take.states[i]
+            combo = state.combo
+            if combo != take.states[i - 1].combo and (
+                combo == 50 or (combo > 0 and combo % 100 == 0)
+            ):
+                self.milestones.append((hit.time, combo))
             count = dancer_count(state.soul, take.clear_at)
             for slot in range(prev, count):
                 self.entries[slot].append(hit.time)
@@ -521,10 +546,12 @@ class Playback(Timeline):
                 )
         return im
 
-    def lane(self, im, t, beat, fever, hit, age):
+    def lane(self, im, t, beat, fever_age, hit, age):
         d = ImageDraw.Draw(im)
+        fever = fever_age is not None
         if fever:
             im.paste(lane_strip(True), (EDGE, 144))
+            paste(im, flames(int(fever_age * 16) % 8), X, Y - 16)
 
         if "target" in self.layers:
             paste(im, self.layers["target"], X, Y)
@@ -621,7 +648,7 @@ class Playback(Timeline):
         g = bisect_right(self.fever, t)
         fever = g and self.take.chart.fever[g - 1][1]
         self.dancers(im, t, beat, step, stats.soul, fever)
-        self.lane(im, t, beat, fever, hit, age)
+        self.lane(im, t, beat, t - self.fever[g - 1] if fever else None, hit, age)
         im.paste(self.panel, (0, 138))
         k = bisect_right(self.presses, t)
         pose = step
@@ -644,14 +671,9 @@ class Playback(Timeline):
                 ms = round(1000 * (hit.time - hit.note.time))
                 color = "#ff6464" if ms > 0 else "#69e5ff" if ms < 0 else WHITE
                 put(im, 199, 121, f"{ms:+d}ms", 17, color, 2)
+        paste(im, rate_tile(rate_tenths(stats)), 262, 15)
         for j, value in enumerate(
-            (
-                f"{stats.accuracy:.1%}",
-                stats.good,
-                stats.ok,
-                stats.miss,
-                stats.rolls + stats.balloon_hits,
-            )
+            (stats.good, stats.ok, stats.miss, stats.rolls + stats.balloon_hits), 1
         ):
             text = lettering(value, 11, WHITE, 1)
             im.paste(text, (284 - text.width, 15 + 16 * j - text.height // 2), text)
@@ -690,16 +712,31 @@ class Playback(Timeline):
                 x = X + (919 - X) * f
                 y = Y - 71 * f - 126 * math.sin(f * math.pi)
                 paste(im, self.flying[last.note.kind], x, y)
-        # Keep text above crossing notes. The roll counter has its own space.
+        # Keep the title and notifications above the flying notes.
         im.paste(self.title, self.title_location, self.title)
-        if fever:
-            put(im, 455, 90, "GO-GO!", 19, GOLD)
+        self.announce(im, t)
         if hit and age < 0.33:
             self.feedback(im, hit, age)
         if self.credit:
             mark, xy = self.credit
             im.paste(mark, xy, mark)
         return im
+
+    def announce(self, im, t):
+        index = bisect_right(self.milestones, (t, math.inf)) - 1
+        if index < 0:
+            return
+        start, combo = self.milestones[index]
+        age = t - start
+        # ComboAnnounceView fades for 100 ms on either side of the hold.
+        opacity = min(1, 10 * age, 10 * (5 / 3 + 0.1 - age))
+        if opacity <= 0:
+            return
+        tile = combo_tile(combo)
+        if opacity < 1:
+            tile = tile.copy()
+            tile.putalpha(tile.getchannel("A").point(lambda a: a * opacity))
+        paste(im, tile, 401, 30)
 
     def feedback(self, im, hit, age):
         color = {"可": WHITE, "不可": "#79bdff", "击破": CYAN}.get(hit.verdict, GOLD)
@@ -710,10 +747,9 @@ class Playback(Timeline):
                 if hit.note.balloon and hit.note.target
                 else hit.count
             )
-            d = ImageDraw.Draw(im)
-            d.rounded_rectangle((304, 28, 399, 94), 18, IVORY, INK, 3)
-            put(im, 351, 46, word, 15, WHITE, 2)
-            put(im, 351, 73, number, 24, RED, 2)
+            paste(im, ui_tile("roll", (96, 58)), 351, 88)
+            put(im, 351, 74, word, 15, WHITE, 2)
+            put(im, 351, 98, number, 22, RED, 2)
             return
         put(
             im,
