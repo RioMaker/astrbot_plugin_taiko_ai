@@ -20,10 +20,14 @@ from .library import save
 from .ourtaiko import player_path
 from .performance import Profile
 from .service import UPLOAD_CACHE, Studio
+from .songbook import AXES, SongBook
+from .songcard import render_card
 
 NAME = "astrbot_plugin_taiko_ai"
 HELP = """太鼓 AI 演奏
-/太鼓搜 关键词
+/太鼓搜 关键词 [页=2]
+/太鼓查 歌名或编号 [难度]，例如 /太鼓查 O1748 里
+/太鼓随机 鬼 10
 /太鼓演奏 歌名或编号 鬼 段位=8.5 黄条=25 气球=30
 /太鼓演奏 示例 段位=15.5
 引用 TJA 或含 TJA 和配乐的 ZIP 发送 /太鼓演奏 段位=8
@@ -70,6 +74,7 @@ class TaikoAI(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
         self.studio = Studio(StarTools.get_data_dir(NAME), config)
+        self.songbook = SongBook()
         self.upload_lock = asyncio.Lock()
         self.appearance_lock = asyncio.Lock()
         context.register_web_api(
@@ -98,23 +103,61 @@ class TaikoAI(Star):
     async def terminate(self):
         await self.studio.close()
 
+    async def _song_reply(self, event, mode):
+        fields = event.message_str.strip().split(maxsplit=1)
+        args = fields[1] if len(fields) == 2 else ""
+        try:
+            if mode == "random":
+                result = await self.songbook.pick(args)
+            else:
+                result = await self.songbook.lookup(args, details=mode == "info")
+        except Problem as exc:
+            return event.plain_result(str(exc))
+        if not result.track:
+            return event.plain_result(result.message)
+        try:
+            async with self.songbook.render_lock:
+                image = await asyncio.to_thread(
+                    render_card, result.track, result.selected
+                )
+            return event.chain_result(
+                [Comp.Image.fromBytes(image), Comp.Plain("\n" + result.message)]
+            )
+        except (OSError, ValueError, RuntimeError):
+            logger.exception("曲目卡绘制失败，改发文字详情")
+            track = result.track
+            lines = [
+                result.message,
+                f"BPM {track.bpm} · {track.duration} · {track.category}",
+            ]
+            values = result.selected.rating.values
+            if values:
+                lines.append(
+                    "  ".join(f"{name} {v:.2f}" for (_, name), v in zip(AXES, values))
+                )
+            return event.plain_result("\n".join(lines))
+
     @filter.command("太鼓搜", alias={"太鼓搜歌", "taikosearch"})
     async def cmd_search(self, event: AstrMessageEvent):
-        """按歌名搜索 OurTaiko 官方与自制曲库。"""
+        """按歌名或曲号分页搜索官方和自制曲库。"""
         try:
-            parts = event.message_str.strip().split(maxsplit=1)
-            if len(parts) != 2:
-                yield event.plain_result("用 /太鼓搜 关键词 搜索官方和自制曲库。")
-                return
-            matches = await self.studio.library.search(parts[1])
-            prefix = "缓存 · " if self.studio.library.stale else ""
-            lines = [f"{prefix}共 {len(matches)} 首 · O 官方 / F 自制"]
-            lines.extend(s.summary() for s in matches[:10])
-            if matches:
-                lines.append(f"/太鼓演奏 {matches[0].code} 段位=8")
-            yield event.plain_result("\n".join(lines))
-        except Problem as exc:
-            yield event.plain_result(str(exc))
+            yield await self._song_reply(event, "search")
+        finally:
+            event.stop_event()
+
+    @filter.command("太鼓查", alias={"太鼓查歌", "taikoinfo"})
+    async def cmd_info(self, event: AstrMessageEvent):
+        """查询指定难度的曲目信息卡与五维雷达图，如 /太鼓查 O1748 里。"""
+        try:
+            yield await self._song_reply(event, "info")
+        finally:
+            event.stop_event()
+
+    @filter.command("太鼓随机", alias={"taikorandom"})
+    async def cmd_random(self, event: AstrMessageEvent):
+        """按难度和星级随机抽取曲目，如 /太鼓随机 鬼 10。"""
+        try:
+            yield await self._song_reply(event, "random")
         finally:
             event.stop_event()
 

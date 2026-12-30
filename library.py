@@ -120,7 +120,7 @@ def decode_catalog(data: bytes):
     return sorted(entries, key=lambda x: (x.source != "official", -int(x.code[1:])))
 
 
-async def read_http(url, limit):
+async def read_http(url, limit, *, missing_ok=False):
     timeout = aiohttp.ClientTimeout(total=35, sock_connect=8)
     async with (
         aiohttp.ClientSession(
@@ -129,6 +129,8 @@ async def read_http(url, limit):
         ) as session,
         session.get(url, allow_redirects=False) as response,
     ):
+        if response.status == 404 and missing_ok:
+            return None
         if response.status != 200:
             raise Problem(
                 f"OurTaiko 请求失败（HTTP {response.status}），请稍后重试或导入 TJA。"

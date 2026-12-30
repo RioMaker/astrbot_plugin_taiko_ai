@@ -15,6 +15,8 @@ def build(source):
         "stage.py",
         "chart.py",
         "credits.py",
+        "songbook.py",
+        "songcard.py",
         "ourtaiko.py",
         "performance.py",
         "assets/demo.tja",
