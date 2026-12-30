@@ -30,7 +30,9 @@ def audio_tags(data: bytes):
     return " · ".join(s for s in (artist, fields.get("title")) if s)
 
 
-def stamp(folder, size, native, music="", matched=False):
+def stamp(
+    folder, size, native, music="", matched=False, *, original_audio=True, online=False
+):
     """Rasterize once. The encoder blends this small transparent layer on every frame."""
     width, height = size
     px = max(10, round(height / 60))
@@ -39,6 +41,12 @@ def stamp(folder, size, native, music="", matched=False):
         if native
         else "画面与鼓声  太鼓 AI 演奏"
     )
+    if native and original_audio:
+        line = (
+            "画面与音效 OurTaikoPlay · 装扮 OurTaikoNet"
+            if online
+            else "画面与音效 OurTaikoPlay / YataiDON"
+        )
     lines = [line]
     fallback = "音乐  本地曲库" if matched else "音乐  用户上传"
     if music:

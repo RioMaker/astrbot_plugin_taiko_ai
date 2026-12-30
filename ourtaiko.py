@@ -189,8 +189,48 @@ class Stream:
         apply_score(take, self.read(bytearray(size)))
 
 
+def launch_command(player, job):
+    # Only the new macOS build advertises a render target independent of
+    # the window. Passing -batchmode to an older player would yield 640x480.
+    background = (
+        player.parent.name == "MacOS"
+        and (player.parent.parent / "Resources/TaikoCapture.batch").is_file()
+    )
+    return [
+        str(player),
+        *(["-batchmode"] if background else []),
+        "-taikoJob",
+        str(job),
+        "-logFile",
+        str(job.parent / "unity.log"),
+        "-screen-fullscreen",
+        "0",
+        "-screen-width",
+        str(WIDTH),
+        "-screen-height",
+        str(HEIGHT),
+    ]
+
+
+def launch_error(folder):
+    if (folder / "asset-error").exists():
+        return Problem("所选装扮加载失败，请检查网络或重新读取装扮目录。")
+    return Problem("录制端启动失败，请使用本版 OurTaikoCapture 并检查图形环境。")
+
+
 @contextmanager
-def capture(player, folder, take, lead, fps, frames, cancel, appearance=None):
+def capture(
+    player,
+    folder,
+    take,
+    lead,
+    fps,
+    frames,
+    cancel,
+    appearance=None,
+    *,
+    native_sound=True,
+):
     """One local, authenticated stream per render. Never stage a movie's worth of RGB on disk."""
     if cancel and cancel.is_set():
         raise Problem("演奏已取消。")
@@ -204,28 +244,11 @@ def capture(player, folder, take, lead, fps, frames, cancel, appearance=None):
         payload = request(take, lead, fps, frames)
         if appearance:
             payload["appearance"] = appearance
-        payload.update(port=server.getsockname()[1], token=token)
-        job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-        # Only the new macOS build advertises a render target independent of
-        # the window. Passing -batchmode to an older player would yield 640x480.
-        background = (
-            player.parent.name == "MacOS"
-            and (player.parent.parent / "Resources/TaikoCapture.batch").is_file()
+        payload.update(
+            port=server.getsockname()[1], token=token, nativeSound=native_sound
         )
-        command = [
-            str(player),
-            *(["-batchmode"] if background else []),
-            "-taikoJob",
-            str(job),
-            "-logFile",
-            str(folder / "unity.log"),
-            "-screen-fullscreen",
-            "0",
-            "-screen-width",
-            str(WIDTH),
-            "-screen-height",
-            str(HEIGHT),
-        ]
+        job.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        command = launch_command(player, job)
         try:
             proc = subprocess.Popen(
                 command,
@@ -243,9 +266,7 @@ def capture(player, folder, take, lead, fps, frames, cancel, appearance=None):
             while True:
                 check(cancel, deadline)
                 if proc.poll() is not None:
-                    raise Problem(
-                        "OurTaikoCapture 启动失败，请检查录制程序与图形环境。"
-                    )
+                    raise launch_error(folder)
                 try:
                     connection, _ = server.accept()
                     break
@@ -254,20 +275,24 @@ def capture(player, folder, take, lead, fps, frames, cancel, appearance=None):
             with connection:
                 connection.settimeout(0.25)
                 stream = Stream(connection, cancel)
-                # The 0.2 player sent a single result frame (newline). New
-                # players stream the entire animated result scene (plus).
+                # The ! handshake adds interleaved stereo sound and supports looks.
                 header = stream.read(bytearray(65), 5)
                 if header[:64] != token.encode() or header[-1:] not in (
                     b"\n",
                     b"+",
                     b"*",
+                    b"!",
                 ):
                     raise Problem("OurTaikoPlay 录制连接校验失败。")
-                if appearance and header[-1:] != b"*":
+                if native_sound != (header[-1:] == b"!"):
+                    raise Problem(
+                        "原版音效需要新版 OurTaikoCapture，请用本版源码重新构建。"
+                    )
+                if appearance and header[-1:] not in (b"*", b"!"):
                     raise Problem(
                         "录制程序版本过旧，请使用本版源码重新构建以应用小咚装扮。"
                     )
-                stream.animated = header[-1:] in (b"+", b"*")
+                stream.animated = header[-1:] in (b"+", b"*", b"!")
                 yield stream
         except ConnectionError as exc:
             raise Problem("OurTaikoPlay 录制连接中断。") from exc

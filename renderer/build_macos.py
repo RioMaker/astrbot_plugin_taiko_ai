@@ -102,7 +102,14 @@ def compile_game(src, managed, work, dotnet):
     ]
     runtime_scripts.extend(
         SCRIPTS / name
-        for name in ("CaptureClock.cs", "TaikoReplay.cs", "OurTaikoCapture.cs")
+        for name in (
+            "CaptureClock.cs",
+            "TaikoReplay.cs",
+            "OurTaikoCapture.cs",
+            "CaptureWardrobe.cs",
+            "CapturePreview.cs",
+            "CaptureSound.cs",
+        )
     )
     for name, files in (
         ("OurTaiko.Core", offline_sources(core, work)),
@@ -152,6 +159,17 @@ def assemble(original, target, compiled, info):
             "methodName": "Register",
             "loadTypes": 1,
             "isUnityClass": True,
+        }
+    )
+    # Boot the engine's headless audio device before any scene opens.
+    metadata["root"].append(
+        {
+            "assemblyName": "OurTaiko.Runtime",
+            "nameSpace": "OurTaiko",
+            "className": "CaptureSound",
+            "methodName": "SilentDevice",
+            "loadTypes": 4,
+            "isUnityClass": False,
         }
     )
     (data / table).write_text(json.dumps(metadata), encoding="utf-8")

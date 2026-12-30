@@ -177,7 +177,7 @@ s.close()
     monkeypatch.setattr(media, "Stage", lambda _: pytest.fail("legacy stage selected"))
     take = take_for_test()
     out = tmp_path / "recording.mp4"
-    duration = media.render(take, out, player=player)
+    duration = media.render(take, out, player=player, native_sound=False)
     assert take.final.points == 678900
 
     def frame(at):
@@ -405,3 +405,60 @@ def test_native_outfit_in_both_scenes(tmp_path):
         r, g, b = np.frombuffer(pixels, np.uint8).reshape(-1, 3).T
         assert np.count_nonzero((r < 65) & (g > 155) & (b < 95)) > 1000
         assert np.count_nonzero((r > 155) & (g < 85) & (b > 155)) > 1000
+
+
+@pytest.mark.skipif(
+    not os.getenv("OURTAIKO_PLAYER"), reason="Local Unity player required"
+)
+@pytest.mark.parametrize("level,fps,accompaniment", [(0, 30, False), (15.5, 60, True)])
+def test_native_strike_timing_and_mixing(
+    tmp_path, monkeypatch, level, fps, accompaniment
+):
+    from .test_video import make_wave
+
+    player = player_path({"ourtaiko_player": os.environ["OURTAIKO_PLAYER"]}, tmp_path)
+    monkeypatch.setattr(
+        media, "sound", lambda *_: pytest.fail("synthetic hit in native mode")
+    )
+    chart = parse(b"BPM:240\n#START\n12,\n#END")
+    take = perform(chart, Profile(level))
+    out = tmp_path / "native.mp4"
+    source = None
+    if accompaniment:
+        # A short uploaded marker at 250 ms, between the two native drum hits.
+        source = tmp_path / "click.wav"
+        make_wave(source)
+    length = media.render(take, out, source, fps=fps, player=player)
+    audio = np.frombuffer(
+        subprocess.check_output(
+            [
+                media.ffmpeg(),
+                "-v",
+                "error",
+                "-xerror",
+                "-i",
+                str(out),
+                "-map",
+                "0:a:0",
+                "-ac",
+                "1",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ]
+        ),
+        "<i2",
+    ).astype(int)
+    assert len(audio) / media.RATE == pytest.approx(length, abs=0.04)
+    if level == 0:
+        assert not np.any(audio)
+        return
+    signal = np.abs(audio)
+    assert np.flatnonzero(signal > 2000)[0] / media.RATE == pytest.approx(
+        1.5, abs=0.005
+    )
+    for t in (1.75, 2.0):
+        start = round(t * media.RATE)
+        assert signal[start : start + 1200].max() > 3000
+    assert signal.max() < 32767
+    assert not np.any(signal[-media.RATE * 3 :])

@@ -12,8 +12,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 
-from .appearance import current, for_player, normalize, plain
+from .appearance import current, normalize, plain
 from .chart import Problem, parse
+from .cloud_looks import DressingRoom
+from .fitting import FittingRoom
 from .inputs import get_attachment, prepare
 from .library import Library
 from .media import render
@@ -52,6 +54,8 @@ class Studio:
         (self.root / "audio").mkdir(exist_ok=True)
         self.uploads = {}
         self.appearance = current(self.root)
+        self.dressing = DressingRoom(self.root, config)
+        self.fitting = FittingRoom(self.folder)
         self.jobs = {}
         self.active = None
         self.reaper = None
@@ -190,9 +194,10 @@ class Studio:
                 player = player_path(self.config, self.root)
                 appearance = None
                 if player:
-                    appearance = await asyncio.to_thread(
-                        for_player, self.config, player, look
-                    )
+                    await self.fitting.close()
+                    if look != normalize({}):
+                        job.phase = "正在核对小咚装扮"
+                        appearance = await self.dressing.resolve(player, look)
                 for i, component in enumerate(attachments):
                     files.append(await get_attachment(component, folder, i))
                 data, audio = await asyncio.to_thread(prepare, files, folder)
@@ -218,7 +223,7 @@ class Studio:
                 chart = await asyncio.to_thread(parse, data, course, route, side)
                 take = await asyncio.to_thread(perform, chart, profile)
                 mode = "本地匹配配乐" if matched else "上传配乐" if audio else "纯鼓声"
-                engine = "OurTaikoPlay" if player else "内置舞台"
+                engine = "OurTaikoPlay 原版音效" if player else "内置舞台"
                 job.phase = f"{chart.title} · {engine} · {mode} · 正在生成视频"
                 await asyncio.to_thread(
                     render,
@@ -246,13 +251,32 @@ class Studio:
             LOG.exception("演奏生成失败")
             job.error = "演奏生成失败，请查看插件日志。"
         finally:
+            await self.trim_wardrobe()
             self.active = None
             job.created = time.time()
             if not job.report:
                 job.path.unlink(missing_ok=True)
             self.try_prune()
 
+    async def trim_wardrobe(self):
+        try:
+            await asyncio.to_thread(self.dressing.trim)
+        except OSError:
+            LOG.warning("装扮缓存清理失败", exc_info=True)
+
+    async def preview_look(self, player, look):
+        if self.active:
+            raise Problem("演奏正在录制，请稍后再试穿。")
+        costume = await self.dressing.resolve(player, look, preview=True)
+        if self.active:
+            raise Problem("演奏正在录制，请稍后再试穿。")
+        try:
+            return await self.fitting.still(player, costume)
+        finally:
+            await self.trim_wardrobe()
+
     async def close(self):
+        await self.fitting.close()
         if self.reaper:
             self.reaper.cancel()
             await asyncio.gather(self.reaper, return_exceptions=True)

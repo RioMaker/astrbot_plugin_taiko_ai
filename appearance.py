@@ -1,4 +1,4 @@
-"""Select native looks by opaque local IDs. No online session or copied artwork."""
+"""Validate native looks and discover the read-only local wardrobe."""
 
 from __future__ import annotations
 
@@ -16,6 +16,14 @@ SLOTS = {
     "puchi": "伙伴",
     "paint": "脸妆",
     "background": "背景",
+}
+# NameplateLayers.Make uses the neutral band as a stencil even when
+# the selected style has a different band. Capture players have no dan.
+PLATE_BASE = {
+    "composition/plates",
+    "composition/blank",
+    "composition/badges",
+    "band/lumen-title-wood",
 }
 PLATES = {"wood": "木纹", "gold": "金色", "purple": "紫色", "rainbow": "彩虹"}
 
@@ -48,7 +56,7 @@ def normalize(obj):
         or parts.keys() - SLOTS.keys() - {"plate"}
         or not all(isinstance(v, str) and len(v) <= 68 for v in parts.values())
     ):
-        raise Problem("请从本机装扮目录中选择。")
+        raise Problem("请从装扮目录中选择。")
     parts = {k: v for k, v in parts.items() if v}
     if ("head" in parts) != ("body" in parts) or "cos" in parts and "head" in parts:
         raise Problem("头部与身体需要配套，不能和套装同时使用。")
@@ -104,15 +112,16 @@ def available(root, digest, size=None):
     return 0 < length <= 64 << 20 and (size is None or length == size)
 
 
-def plates(root):
-    data = read_json(root / "nameplate-set.json", 2 << 20)
+def plate_styles(data, root=None):
     if not data or data["set"]["version"] != 1:
         return {}
     hashes = data["set"]["files"]
     if not isinstance(hashes, dict) or len(hashes) > 4096:
         raise ValueError
-    valid = {key for key, value in hashes.items() if available(root, value)}
-    if "composition/plates" not in valid:
+    valid = {
+        key for key, value in hashes.items() if (root is None or available(root, value))
+    }
+    if "composition/plates" not in valid or (PLATE_BASE & hashes.keys()) - valid:
         return {}
     result = {}
     for entry in data["parts"]["presets"]:
@@ -131,6 +140,10 @@ def plates(root):
         else:
             result[name] = label
     return result
+
+
+def plates(root):
+    return plate_styles(read_json(root / "nameplate-set.json", 2 << 20), root)
 
 
 def outfits(root):
@@ -167,6 +180,7 @@ class Wardrobe:
         self.plates = {}
         self.files = {}
         self.warnings = []
+        self.options = {}
         if self.root:
             for field, load, label in (
                 ("plates", plates, "称号"),
@@ -194,7 +208,7 @@ class Wardrobe:
                     "options": [
                         {"id": "", "name": "默认文字"},
                         *(
-                            {"id": key, "name": text}
+                            self.options.get(("plate", key), {"id": key, "name": text})
                             for key, text in self.plates.items()
                         ),
                     ],
@@ -209,7 +223,9 @@ class Wardrobe:
                         "options": [
                             {"id": "", "name": "默认"},
                             *(
-                                {"id": i, "name": f"{label} {i}"}
+                                self.options.get(
+                                    (key, i), {"id": i, "name": f"{label} {i}"}
+                                )
                                 for i in sorted(self.files[key], key=int)
                             ),
                         ],
@@ -217,9 +233,9 @@ class Wardrobe:
                 )
         hints = list(self.warnings)
         if not self.files:
-            hints.append("当前可调基础款三色。游戏缓存中有额外装扮后，可重新读取。")
+            hints.append("当前可调基础款三色。")
         if not self.plates:
-            hints.append("未找到本机称号样式，可自定义文字。")
+            hints.append("未找到称号样式，可自定义文字。")
         try:
             self.resolve(look)
         except Problem:
@@ -230,11 +246,11 @@ class Wardrobe:
         parts = look["parts"]
         plate = parts.get("plate", "")
         if plate and plate not in self.plates:
-            raise Problem("本机称号样式不可用，请重新读取装扮或使用默认文字。")
+            raise Problem("称号样式不可用，请重新读取装扮或使用默认文字。")
         try:
             files = [self.files[k][v] for k, v in parts.items() if k != "plate"]
         except KeyError:
-            raise Problem("本机装扮不可用，请重新读取或恢复默认。") from None
+            raise Problem("装扮不可用，请重新读取或恢复默认。") from None
         return {
             "name": look["name"],
             "title": look["title"],

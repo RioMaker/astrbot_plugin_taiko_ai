@@ -13,7 +13,7 @@ from astrbot.api.event import AstrMessageEvent, MessageChain, filter
 from astrbot.api.star import Context, Star, StarTools
 from astrbot.api.web import error_response, file_response, json_response, request
 
-from .appearance import Wardrobe, normalize
+from .appearance import normalize
 from .chart import Problem
 from .inputs import LIMITS, command, suffix, validate
 from .library import save
@@ -85,6 +85,7 @@ class TaikoAI(Star):
         )
         for action, method, description in (
             ("defaults", "GET", "读取默认演奏参数"),
+            ("appearance_preview", "POST", "预览当前小咚装扮"),
             ("search", "GET", "查询 OurTaiko 曲库"),
             ("upload", "POST", "临时上传谱面或配乐"),
             ("play", "POST", "生成演奏视频"),
@@ -223,18 +224,31 @@ class TaikoAI(Star):
         player = player_path(studio.config, studio.root)
         if not player:
             raise Problem("小咚装扮仅适用于 OurTaikoPlay。")
-        wardrobe = await asyncio.to_thread(Wardrobe, studio.config, player)
         if request.method == "POST":
             look = normalize(await request.json())
-            wardrobe.resolve(look)
+            await studio.dressing.resolve(player, look)
             async with self.appearance_lock:
                 data = json.dumps(look, ensure_ascii=False).encode("utf-8")
                 await asyncio.to_thread(save, studio.root / "appearance.json", data)
                 studio.appearance = look
             result = {"appearance": look}
         else:
+            wardrobe = await studio.dressing.list(
+                player, request.query.get("refresh") == "1"
+            )
             result = wardrobe.public(studio.appearance)
         return json_response(result, headers={"Cache-Control": "no-store"})
+
+    @page_api
+    async def appearance_preview(self):
+        studio = self.studio
+        player = player_path(studio.config, studio.root)
+        look = normalize(await request.json())
+        png = await studio.preview_look(player, look)
+        return json_response(
+            {"data64": base64.b64encode(png).decode("ascii")},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @page_api
     async def search(self):

@@ -14,7 +14,7 @@ using UnityEngine.SceneManagement;
 
 namespace OurTaiko
 {
-    public sealed class OurTaikoCapture : MonoBehaviour
+    public sealed partial class OurTaikoCapture : MonoBehaviour
     {
         TcpClient connection;
         Texture2D screen;
@@ -91,7 +91,7 @@ namespace OurTaiko
                 play.enabled = false;
                 var capture = new GameObject("OurTaikoCapture").AddComponent<OurTaikoCapture>();
                 DontDestroyOnLoad(capture.gameObject);
-                capture.StartCoroutine(capture.Watch(capture.Render(play, args[arg + 1])));
+                capture.StartCoroutine(capture.Watch(capture.Run(play, args[arg + 1])));
             }
         }
 
@@ -121,8 +121,7 @@ namespace OurTaiko
             Application.Quit(failed ? 3 : 0);
         }
 
-        // This process accepts only an offline selection made by the bot. Do not
-        // sign in, change a local player profile or install a download callback.
+        // The selection has already been resolved. Do not sign in or change a profile.
         static PlayerInfo ReadPlayer(TaikoReplay job, JObject appearance)
         {
             string Text(string value) => value.Replace('<', '＜').Replace('>', '＞');
@@ -134,7 +133,7 @@ namespace OurTaiko
             string style = (string)appearance?["plate"];
             if (string.IsNullOrEmpty(style)) return player;
 
-            string root = (string)appearance["cacheRoot"];
+            string root = (string)appearance[appearance["plateFiles"] == null ? "cacheRoot" : "onlineRoot"];
             string manifest = Path.Combine(root, NameplateDownloads.StateFile);
             var (catalog, files) = NameplateDownloads.Read(File.ReadAllText(manifest));
             var set = NameplateDownloads.SetOf(catalog, files, root);
@@ -171,7 +170,8 @@ namespace OurTaiko
                 if (kind is not ("cos" or "head" or "body" or "puchi" or "paint" or "background") ||
                     parts[kind] != null || id < 0 || size <= 0 || !ObjectCache.ValidHash(hash))
                     throw new InvalidDataException("Invalid local outfit part");
-                string path = ObjectCache.PathOf((string)appearance["cacheRoot"], hash);
+                string root = (string)appearance[file["path"] == null ? "cacheRoot" : "onlineRoot"];
+                string path = ObjectCache.PathOf(root, hash);
                 if (!ObjectCache.Matches(path, size, hash))
                     throw new InvalidDataException("Missing or changed outfit part");
                 DonLibrary.UseFile(kind, id, path);
@@ -210,30 +210,30 @@ namespace OurTaiko
                 if (plate.seat == 0) plate.Pin(player, 0);
         }
 
-        static TaikoReplay ReadJob(string jobPath, out JObject appearance)
+        static JObject ReadJob(string jobPath)
         {
             // Preserve arbitrary song/player names that look like ISO dates.
             using var text = File.OpenText(jobPath);
             using var reader = new Newtonsoft.Json.JsonTextReader(text) {
                 DateParseHandling = Newtonsoft.Json.DateParseHandling.None
             };
-            var input = JObject.Load(reader);
-            appearance = (JObject)input["appearance"];
-            return input.ToObject<TaikoReplay>();
+            return JObject.Load(reader);
         }
 
-        IEnumerator Render(PlayScene scene, string jobPath)
+        IEnumerator Render(PlayScene scene, JObject input)
         {
-            var job = ReadJob(jobPath, out var appearance);
+            var job = input.ToObject<TaikoReplay>();
+            var appearance = (JObject)input["appearance"];
+            bool nativeSound = job.outroFrames > 0 && (bool?)input["nativeSound"] == true;
             if (job.fps != 30 && job.fps != 60 || job.width != 1280 || job.height != 720)
                 throw new InvalidDataException("Invalid capture format");
             connection = new TcpClient { NoDelay = true, SendTimeout = 30000 };
             connection.Connect(IPAddress.Loopback, job.port);
             var writer = new BinaryWriter(connection.GetStream());
             bool animated = job.outroFrames > 0;
-            // A '*' acknowledges support for the supplied appearance. Preserve
-            // the older '+' and newline handshakes when none was requested.
-            writer.Write(Encoding.ASCII.GetBytes(job.token + (!animated ? "\n" : appearance == null ? "+" : "*")));
+            // '!' adds one block of mixed PCM per RGB frame. Older senders
+            // never request nativeSound, so their wire format is unchanged.
+            writer.Write(Encoding.ASCII.GetBytes(job.token + (!animated ? "\n" : nativeSound ? "!" : appearance == null ? "+" : "*")));
             Time.captureFramerate = job.fps;
             QualitySettings.vSyncCount = 0;
 #if TAIKO_OFFLINE_CLOCK
@@ -265,6 +265,7 @@ namespace OurTaiko
             var lanes = new[] { lane };
             SongClock clock = CaptureClock.Of(scene);
             clock.Start(0, job.lead);
+            var sound = nativeSound ? new CaptureSound(scene, job) : null;
             lane.Prepare(session);
             Dress(lane.DonChara?.View, look, true);
             if (scene.stage != null)
@@ -296,7 +297,8 @@ namespace OurTaiko
                 try { screen.ReadPixels(rect, 0, 0, false); }
                 finally { RenderTexture.active = previous; }
                 screen.GetRawTextureData<byte>().CopyTo(pixels);
-                writer.Write(pixels);
+                if (sound == null) writer.Write(pixels);
+                else sound.WriteFrame(writer, pixels);
             }
 
             for (int i = 0; i < job.frames; i++)
@@ -304,13 +306,15 @@ namespace OurTaiko
                 yield return null;
                 clock.Update((double)i / job.fps);
                 double t = job.TimeAt(i);
-                lane.Advance(t);
+                if (sound == null) lane.Advance(t);
+                else sound.Advance(lane, t);
                 lane.ShowVisuals(t, t, false, false);
                 if (scene.kusudama != null) scene.kusudama.ShowTime(t);
                 if (scene.stage != null) scene.stage.Show(t, lanes);
                 yield return end;
                 SendFrame();
             }
+            sound?.EndPlay(writer);
             var score = new TaikoReplay.Score(session);
             var result = PlayResult.From(session, "", true);
             result.Title = job.title.Replace("<", "＜").Replace(">", "＞");

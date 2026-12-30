@@ -39,8 +39,9 @@ function updateControls() {
   $("running").hidden = !running;
   $("demo").disabled = running;
   $("clear").hidden = !$("audio").files.length;
+  const sound = $("panels").hidden ? "鼓声" : "OurTaikoPlay 原版击打音效";
   $("sound").textContent = $("audio").files.length ? "本次配乐使用 " + $("audio").files[0].name :
-    local ? "未提供配乐时，视频中仅保留鼓声。" : "自动匹配本地配乐，未匹配时仅保留鼓声。";
+    local ? `未提供配乐时，仅保留${sound}。` : `自动匹配本地配乐，未匹配时仅保留${sound}。`;
   for (const el of $("songs").children) el.setAttribute("aria-pressed", String(el.dataset.code === selected?.code));
 }
 function choose(song, target = "cloud") {
@@ -116,6 +117,7 @@ async function run(e) {
   for (const k of ["level","roll","balloon","seed","side","route","course"]) payload[k] = $(k).value;
   const files = [mode === "import" && $("tja").files[0], $("audio").files[0]].filter(Boolean);
   running = true;
+  cancelPendingFit();
   job = "";
   resetPreview();
   $("output").hidden = true;
@@ -142,7 +144,7 @@ async function run(e) {
       await new Promise(resolve => setTimeout(resolve, 1100));
     }
   } catch (e) { error(e); }
-  finally { running = false; updateControls(); }
+  finally { running = false; updateControls(); scheduleFit(); }
 }
 async function preview() {
   const id = job, button = $("preview");
@@ -167,18 +169,101 @@ async function preview() {
   } catch (e) { error(e); }
   finally { button.disabled = false; button.textContent = "播放视频"; }
 }
+// One native fitting at a time. Keep only the latest choice while it runs.
+const fittings = new Map();
+let fitTimer, queuedFit, currentFit = "", wantedFit = "", catalogId = 0;
+
+async function withTimeout(request, message) {
+  let timer;
+  try {
+    const expiry = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), 30000);
+    });
+    return await Promise.race([request, expiry]);
+  } finally { clearTimeout(timer); }
+}
+function cancelPendingFit() {
+  clearTimeout(fitTimer);
+  queuedFit = null;
+  wantedFit = "";
+}
+function canFit() {
+  return ready && lookReady && !running && !$("look").hidden && !document.hidden;
+}
+function fitStatus(message, failed = false) {
+  $("fitting").setAttribute("aria-busy", String(!!message && !failed));
+  $("fitStatus").textContent = message;
+  $("fitStatus").classList.toggle("failed", failed);
+  $("retryFit").hidden = !failed;
+  if (failed) $("lookImage").hidden = true;
+  $("lookPlaceholder").hidden = !$("lookImage").hidden;
+}
+function showFit(url) {
+  $("lookImage").src = url;
+  $("lookImage").hidden = false;
+  fitStatus("");
+}
+function scheduleFit(delay = 350) {
+  cancelPendingFit();
+  if (!canFit()) return;
+  const look = readLook();
+  // Names and titles update in the DOM. Only the model needs a new PNG.
+  const pieces = Object.entries(look.parts).filter(([key]) => key !== "plate");
+  const key = JSON.stringify([catalogId, look.colors, pieces]);
+  wantedFit = key;
+  if (fittings.has(key)) return showFit(fittings.get(key));
+  const needsDownload = pieces.some(([part]) => parts.get(part)?.selectedOptions[0]?.dataset.state === "云端");
+  fitStatus(needsDownload ? "正在加载所选云端装扮…" : "正在试穿…");
+  if (currentFit === key) return;
+  fitTimer = setTimeout(() => {
+    queuedFit = { key, look, pieces, catalogId };
+    renderFit();
+  }, delay);
+}
+async function renderFit() {
+  if (currentFit || !queuedFit || !canFit()) return;
+  const request = queuedFit;
+  currentFit = request.key;
+  queuedFit = null;
+  try {
+    const result = await withTimeout(bridge.apiPost("appearance_preview", request.look), "试穿超时，请重试。");
+    if (typeof result?.data64 !== "string" || !result.data64.startsWith("iVBORw0KGgo")) throw new Error("未收到试穿图，请重试。");
+    const image = new Image();
+    image.src = "data:image/png;base64," + result.data64;
+    try { await image.decode(); }
+    catch { throw new Error("试穿图片无法显示，请重试。"); }
+    if (request.catalogId !== catalogId) return;
+    if (fittings.size >= 4) fittings.delete(fittings.keys().next().value);
+    fittings.set(request.key, image.src);
+    for (const [part, id] of request.pieces) {
+      const option = partOptions.get(part)?.find(el => el.value === id);
+      if (option?.dataset.state === "云端") setSource(option, "已缓存");
+    }
+    updateSlots();
+    if (wantedFit === request.key && canFit()) showFit(image.src);
+  } catch (e) {
+    if (wantedFit === request.key && canFit()) fitStatus(e?.message || "试穿失败，请重试。", true);
+  } finally {
+    currentFit = "";
+    renderFit();
+  }
+}
 function showLook(open) {
+  document.querySelector(".settings").classList.toggle("dressing", open);
   $("setup").hidden = open;
   $("look").hidden = !open;
   $("showSetup").setAttribute("aria-pressed", String(!open));
   $("showLook").setAttribute("aria-pressed", String(open));
-  if (open && !lookReady) loadLook();
+  if (!open) cancelPendingFit();
+  else if (!lookReady) loadLook();
+  else scheduleFit(0);
 }
 function updatePlayer() {
   const auto = "AI " + ($("level").value || $("range").value);
   $("nickname").placeholder = auto + "（自动）";
   $("playerName").textContent = $("nickname").value.trim() || auto;
   $("playerTitle").textContent = $("badge").value.trim();
+  for (const id of ["playerName", "playerTitle"]) $(id).title = $(id).textContent;
   for (const input of [$("nickname"), $("badge")]) {
     input.setCustomValidity(/[<>\x00-\x1f\x7f]/.test(input.value) ? "请去掉尖括号和控制字符。" : "");
   }
@@ -213,6 +298,7 @@ function applyLook(look) {
     for (const k of ["head", "body"]) if (parts.has(k)) parts.get(k).value = "";
   }
   updatePlayer();
+  updateSlots();
 }
 function resetFilter(key) {
   const filter = filters.get(key);
@@ -221,57 +307,115 @@ function resetFilter(key) {
     filter.oninput();
   }
 }
+const partOptions = new Map();
+let activeSlot = "";
+function showSlot(key) {
+  activeSlot = key;
+  $("plateHint").hidden = key !== "plate";
+  for (const el of $("parts").children) el.hidden = el.dataset.key !== key;
+  for (const button of $("slots").children) {
+    button.setAttribute("aria-pressed", String(button.dataset.key === key));
+  }
+}
+function updateSlots() {
+  for (const button of $("slots").children) {
+    const option = parts.get(button.dataset.key).selectedOptions[0];
+    button.querySelector("small").textContent = option?.dataset.name || "默认";
+    button.title = option?.text || "";
+  }
+}
+function setSource(option, state) {
+  option.dataset.state = state;
+  option.text = option.dataset.name + (state ? " · " + state : "");
+}
 function changePart(key, select) {
   if (key === "cos" && select.value) {
     for (const k of ["head", "body"]) if (parts.has(k)) parts.get(k).value = "";
   } else if (key === "head" || key === "body") {
     const counterpart = key === "head" ? "body" : "head";
     const other = parts.get(counterpart);
-    if (!select.value) other.value = "";
+    if (!other) select.value = "";
+    else if (!select.value) other.value = "";
     else {
       if (parts.has("cos")) parts.get("cos").value = "";
       if (!other.value) {
         resetFilter(counterpart);
-        other.value = [...other.options].find(option => option.value).value;
+        const options = partOptions.get(counterpart).filter(opt => opt.value);
+        const pair = options.find(opt => opt.value === "0") ||
+          options.find(opt => opt.dataset.state !== "云端") || options[0];
+        if (pair) other.value = pair.value;
+        else select.value = "";
       }
     }
   }
+  updateSlots();
   markEdited();
+  if (key !== "plate") scheduleFit();
+}
+function addFilter(group, row, select, options) {
+  const filter = document.createElement("input"), noMatch = document.createElement("small");
+  filters.set(group.key, filter);
+  filter.type = "search";
+  filter.autocomplete = "off";
+  filter.placeholder = "名称或编号";
+  filter.setAttribute("aria-label", "筛选" + group.label);
+  noMatch.textContent = "没有匹配的款式，保留当前选择。";
+  noMatch.setAttribute("role", "status");
+  noMatch.hidden = true;
+  const fold = value => value.normalize("NFKC").toLowerCase();
+  filter.oninput = () => {
+    const q = fold(filter.value.trim()), current = select.value;
+    const matches = options.filter(el => fold(el.text + " " + el.value).includes(q));
+    noMatch.hidden = !q || !!matches.length;
+    // Retain the current choice and the reset option even outside the filter.
+    const kept = new Set(matches);
+    select.replaceChildren(...options.filter(el => !el.value || el.value === current || kept.has(el)));
+    select.value = current;
+  };
+  row.classList.add("partSearch");
+  row.append(filter, noMatch);
 }
 function buildParts(groups) {
   parts.clear();
   filters.clear();
+  partOptions.clear();
+  $("outfits").hidden = !groups.length;
   $("parts").replaceChildren();
+  $("slots").replaceChildren();
+  $("slots").style.setProperty("--cols", groups.length <= 4 ? groups.length : groups.length <= 6 ? 3 : 4);
   for (const group of groups) {
-    const label = document.createElement("label"), select = document.createElement("select");
-    label.textContent = group.label;
-    select.onchange = () => changePart(group.key, select);
-    for (const option of group.options) select.add(new Option(option.name, option.id));
-    label.append(select);
-    parts.set(group.key, select);
-    if (group.options.length > 24) {
-      const filter = document.createElement("input");
-      filters.set(group.key, filter);
-      filter.type = "search";
-      filter.autocomplete = "off";
-      filter.placeholder = "筛选" + group.label;
-      filter.setAttribute("aria-label", filter.placeholder);
-      const options = [...select.options];
-      filter.oninput = () => {
-        const q = filter.value.trim().toLowerCase(), current = select.value;
-        const matches = options.filter(opt => !opt.value || opt.value === current ||
-          (opt.text + " " + opt.value).toLowerCase().includes(q));
-        select.replaceChildren(...matches);
-        select.value = current;
-      };
-      const pair = document.createElement("div");
-      pair.className = "partSearch";
-      pair.append(label, filter);
-      $("parts").append(pair);
-    } else {
-      $("parts").append(label);
+    const row = document.createElement("div"), label = document.createElement("label");
+    const select = document.createElement("select");
+    row.className = "part";
+    row.dataset.key = group.key;
+    row.id = "slot-" + group.key;
+    if (groups.length === 1) label.textContent = group.label;
+    else {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.dataset.key = group.key;
+      button.setAttribute("aria-controls", row.id);
+      button.append(group.label, document.createElement("small"));
+      button.onclick = () => showSlot(group.key);
+      $("slots").append(button);
     }
+    select.setAttribute("aria-label", group.label);
+    select.onchange = () => changePart(group.key, select);
+    const options = group.options.map(item => {
+      const option = new Option(item.name, item.id);
+      option.dataset.name = item.name;
+      setSource(option, option.value && item.cloud ? (item.cached ? "已缓存" : "云端") : "");
+      return option;
+    });
+    partOptions.set(group.key, options);
+    parts.set(group.key, select);
+    select.replaceChildren(...options);
+    label.append(select);
+    row.append(label);
+    if (options.length > 24) addFilter(group, row, select, options);
+    $("parts").append(row);
   }
+  showSlot(parts.has(activeSlot) ? activeSlot : parts.has("cos") ? "cos" : groups[0]?.key);
 }
 function busyLook(busy, message = "") {
   lookBusy = busy;
@@ -285,18 +429,23 @@ function busyLook(busy, message = "") {
 async function loadLook(refresh = false) {
   if (lookBusy || running) return;
   const draft = lookReady && edited ? readLook() : null;
-  busyLook(true, "正在读取本机装扮…");
+  cancelPendingFit();
+  busyLook(true, "正在读取装扮目录…");
   try {
-    const data = await bridge.apiGet("appearance", refresh ? { refresh: 1 } : {});
+    const data = await withTimeout(bridge.apiGet("appearance", refresh ? { refresh: 1 } : {}), "读取超时，请重新读取。");
+    catalogId++;
+    fittings.clear();
     buildParts(data.groups);
     applyLook(draft || data.appearance);
-    $("lookHint").textContent = data.hint || "";
+    const cloud = data.groups.some(g => g.key !== "plate" && g.options.some(opt => opt.id && opt.cloud));
+    $("lookHint").textContent = data.hint || (cloud ? "云端装扮选中后按需加载。" : "");
     lookReady = true;
     $("lookFields").hidden = false;
     busyLook(false);
   } catch (e) {
     busyLook(false, e?.message || "装扮读取失败，请重新读取。");
   }
+  scheduleFit(0);
 }
 async function saveLook() {
   if (lookBusy || running || !lookReady || !$("nickname").reportValidity() || !$("badge").reportValidity()) return;
@@ -324,6 +473,7 @@ for (const [name, palette] of Object.entries(palettes)) {
   btn.onclick = () => {
     colors.forEach((id, i) => { $(id).value = palette[i]; });
     markEdited();
+    scheduleFit();
   };
   $("palettes").append(btn);
 }
@@ -334,9 +484,13 @@ $("resetLook").onclick = () => {
   for (const key of filters.keys()) resetFilter(key);
   applyLook(initialLook);
   markEdited();
+  scheduleFit();
 };
 $("saveLook").onclick = saveLook;
-for (const id of ["nickname", "badge", ...colors]) $(id).oninput = markEdited;
+$("retryFit").onclick = () => scheduleFit(0);
+for (const id of ["nickname", "badge"]) $(id).oninput = markEdited;
+for (const id of colors) $(id).oninput = () => { markEdited(); scheduleFit(); };
+document.addEventListener("visibilitychange", () => document.hidden ? cancelPendingFit() : scheduleFit());
 $("settings").addEventListener("invalid", e => showLook($("look").contains(e.target)), true);
 $("look").onkeydown = e => {
   if (e.key === "Enter" && e.target.matches("input") && !e.isComposing) e.preventDefault();

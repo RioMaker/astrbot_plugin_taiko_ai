@@ -84,9 +84,21 @@
             <small id="sound">自动匹配本地配乐，未匹配时仅保留鼓声。</small>
           </div>
           <div id="look" hidden>
-            <div class="row lookHead">
-              <div class="player"><b id="playerName"></b><span id="playerTitle"></span></div>
-              <button type="button" id="refreshLook">重新读取</button>
+            <div id="fitting" class="fitting">
+              <div class="portrait">
+                <img id="lookImage" alt="小咚试穿效果" hidden>
+                <span id="lookPlaceholder" aria-hidden="true">试穿预览</span>
+              </div>
+              <div class="player">
+                <div class="row">
+                  <small>实时试穿</small>
+                  <button type="button" id="refreshLook" title="重新读取装扮目录">重新读取</button>
+                </div>
+                <b id="playerName"></b>
+                <span id="playerTitle"></span>
+                <small id="fitStatus" role="status"></small>
+                <button id="retryFit" type="button" hidden>重新试穿</button>
+              </div>
             </div>
             <small id="lookStatus" role="status"></small>
             <fieldset id="lookFields" disabled hidden>
@@ -94,7 +106,11 @@
                 <label>名称<input id="nickname" maxlength="12" autocomplete="off" placeholder="自动显示 AI 段位"></label>
                 <label>称号<input id="badge" maxlength="20" autocomplete="off" placeholder="留空隐藏称号"></label>
               </div>
-              <div id="parts" class="pair"></div>
+              <div id="outfits" hidden>
+                <div id="slots" role="group" aria-label="装扮部件"></div>
+                <div id="parts"></div>
+                <small id="plateHint" hidden>称号样式在演奏和结算时显示。</small>
+              </div>
               <small id="lookHint"></small>
               <fieldset class="palette">
                 <legend>小咚配色</legend>

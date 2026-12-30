@@ -46,7 +46,14 @@ def scripts(project):
     # Add only new source files. Never overwrite a project script or its GUID.
     files = {
         RUNTIME / name: SOURCE / name
-        for name in ("CaptureClock.cs", "TaikoReplay.cs", "OurTaikoCapture.cs")
+        for name in (
+            "CaptureClock.cs",
+            "TaikoReplay.cs",
+            "OurTaikoCapture.cs",
+            "CaptureWardrobe.cs",
+            "CapturePreview.cs",
+            "CaptureSound.cs",
+        )
     }
     files[Path("Assets/OurTaiko/Editor/BuildOurTaikoCapture.cs")] = (
         SOURCE / "Editor/BuildOurTaikoCapture.cs"

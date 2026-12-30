@@ -122,7 +122,19 @@ def decode_audio(source: Path, dest: Path, duration, delay=0):
     return credit
 
 
-def mix(take, lead, duration, source, folder):
+def synthesized_strikes(take, lead):
+    strikes = []
+    for h in take.hits:
+        if h.verdict == "不可":
+            continue
+        sample = sound(
+            h.note.kind in (2, 4), h.note.kind in (3, 4, 6, 9) or h.verdict == "击破"
+        )
+        strikes.append((round((lead + h.time) * RATE), sample))
+    return strikes
+
+
+def mix(take, lead, duration, source, folder, *, native=False):
     # Delay the decoded stream by an exact sample count, then mix in that
     # same file. No second full-length WAV is needed while encoding.
     path = folder / "mix.pcm"
@@ -134,18 +146,13 @@ def mix(take, lead, duration, source, folder):
         tags = decode_audio(source, path, duration, start)
         if path.stat().st_size // 4 <= round(lead * RATE):
             raise Problem("配乐在第一小节前已经结束，请检查 OFFSET。")
-    strikes = []
-    for h in take.hits:
-        if h.verdict == "不可":
-            continue
-        sample = sound(
-            h.note.kind in (2, 4), h.note.kind in (3, 4, 6, 9) or h.verdict == "击破"
-        )
-        strikes.append((round((lead + h.time) * RATE), sample))
+    strikes = [] if native else synthesized_strikes(take, lead)
     total = round(duration * RATE)
     stop = round((lead + take.chart.duration + 1) * RATE)
     with path.open("a+b") as file:
         file.truncate(total * 4)
+    if native and not source:
+        return path, tags
     pcm = np.memmap(path, mode="r+", dtype="<i2", shape=(total, 2))
     try:
         index = 0
@@ -174,6 +181,71 @@ def mix(take, lead, duration, source, folder):
     return path, tags
 
 
+def write_effects(stream, track, block, has_music):
+    # Each native frame carries exactly 1/fps second of the game's mixed bus.
+    # Update the same audio file in place to avoid duplicating long tracks.
+    stream.read(block)
+    if not has_music:
+        track.write(block)
+        return
+    start = track.tell()
+    music = np.frombuffer(track.read(len(block)), dtype="<i2")
+    effects = np.frombuffer(block, dtype="<i2")
+    if len(music) != len(effects):
+        raise Problem("配乐和游戏音效长度不一致。")
+    # Preserve normal levels, compress only peaks that would clip.
+    total = effects.astype(np.float32) + music
+    peak = np.abs(total)
+    loud = peak > 28000
+    total[loud] = np.sign(total[loud]) * (
+        28000 + 4700 * np.tanh((peak[loud] - 28000) / 4700)
+    )
+    track.seek(start)
+    track.write(total.astype("<i2").tobytes())
+
+
+def mux(video, track, comment, out):
+    # H.264 is already encoded. Only the completed audio stream needs encoding.
+    subprocess.run(
+        [
+            ffmpeg(),
+            "-v",
+            "error",
+            "-nostdin",
+            "-i",
+            str(video),
+            "-f",
+            "s16le",
+            "-ar",
+            str(RATE),
+            "-ac",
+            "2",
+            "-i",
+            str(track),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-metadata",
+            f"comment={comment}",
+            "-movflags",
+            "+faststart",
+            "-y",
+            str(out),
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        timeout=90,
+        check=True,
+    )
+
+
 def render(
     take: Take,
     output: Path,
@@ -186,6 +258,7 @@ def render(
     appearance=None,
     credit="",
     matched=False,
+    native_sound=True,
 ):
     if fps not in (30, 60):
         raise Problem("帧率仅支持 30 或 60。")
@@ -201,18 +274,35 @@ def render(
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent, prefix="record-") as tmp:
         folder = Path(tmp)
-        track, tags = mix(take, lead, duration, audio, folder)
+        native = bool(player and native_sound)
+        track, tags = mix(take, lead, duration, audio, folder, native=native)
+        block = bytearray(4 * RATE // fps)
         music = ""
         if audio:
             music = credit or tags or ("本地曲库" if matched else "用户上传")
-        overlay, comment = stamp(folder, size, bool(player), music, matched)
+        online = bool(
+            appearance
+            and (
+                appearance.get("plateFiles")
+                or any(f.get("path") for f in appearance["files"])
+            )
+        )
+        overlay, comment = stamp(
+            folder,
+            size,
+            bool(player),
+            music,
+            matched,
+            original_audio=native,
+            online=online,
+        )
         base = "vflip" if player else "null"
         margin = 46 if player else 9
         filters = (
-            f"[0:v]{base}[base];[base][2:v]overlay=x=W-w-12:y=H-h-{margin}"
+            f"[0:v]{base}[base];[base][1:v]overlay=x=W-w-12:y=H-h-{margin}"
             ":eof_action=repeat[out]"
         )
-        video = folder / "output.mp4"
+        video = folder / "visual.mp4"
         cap = min(4400 if player else 2700, int(365000 / duration) - 140)
         cmd = [
             ffmpeg(),
@@ -229,24 +319,12 @@ def render(
             str(fps),
             "-i",
             "pipe:0",
-            "-f",
-            "s16le",
-            "-ar",
-            str(RATE),
-            "-ac",
-            "2",
-            "-i",
-            str(track),
             "-i",
             str(overlay),
             "-filter_complex",
             filters,
             "-map",
             "[out]",
-            "-map",
-            "1:a",
-            "-metadata",
-            f"comment={comment}",
             "-c:v",
             "libx264",
             "-threads",
@@ -261,25 +339,28 @@ def render(
             f"{cap * 2}k",
             "-pix_fmt",
             "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "128k",
-            "-movflags",
-            "+faststart",
             "-y",
             str(video),
         ]
         try:
             source = (
                 capture(
-                    player, folder, take, lead, fps, play_frames, cancel, appearance
+                    player,
+                    folder,
+                    take,
+                    lead,
+                    fps,
+                    play_frames,
+                    cancel,
+                    appearance,
+                    native_sound=native,
                 )
                 if player
                 else nullcontext()
             )
             with (
                 source as stream,
+                track.open("r+b") if native else nullcontext() as effect_track,
                 subprocess.Popen(
                     cmd,
                     stdin=subprocess.PIPE,
@@ -311,6 +392,8 @@ def render(
                             buf = stream.frame()
                         else:
                             buf = stage.frame(t).tobytes()
+                        if native:
+                            write_effects(stream, effect_track, block, bool(audio))
                         proc.stdin.write(buf)
                         if progress and i % fps == 0:
                             progress(int(99 * i / frames))
@@ -323,9 +406,13 @@ def render(
                     watchdog.cancel()
                     if proc.poll() is None:
                         proc.kill()
+            if cancel and cancel.is_set():
+                raise Problem("演奏已取消。")
+            completed = folder / "output.mp4"
+            mux(video, track, comment, completed)
         except (OSError, subprocess.SubprocessError) as exc:
             raise Problem("视频编码失败，请检查 FFmpeg 和剩余空间。") from exc
-        if not 0 < video.stat().st_size <= LIMIT:
+        if not 0 < completed.stat().st_size <= LIMIT:
             raise Problem("视频超过 48 MiB，请选择较短的谱面。")
-        video.replace(output)
+        completed.replace(output)
     return duration

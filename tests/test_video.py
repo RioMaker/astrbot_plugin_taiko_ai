@@ -165,3 +165,24 @@ def test_stamp_readable_bounded_and_translucent(tmp_path):
             assert image.width <= size[0] // 4 and image.height < size[1] * 0.065
             assert image.getchannel("A").getextrema() == (0, 174)
             assert image.getbbox()[0] > 0 and image.getbbox()[2] < image.width
+
+
+def test_native_mixer_handles_negative_and_positive_peaks():
+    from io import BytesIO
+
+    from ..media import write_effects
+
+    music = BytesIO(np.array([20000, -21000, 0, 400, 10, 20], dtype="<i2").tobytes())
+    block = bytearray(8)
+
+    class Channel:
+        def read(self, dest):
+            dest[:] = np.array([30000, -30000, 1200, -1000], dtype="<i2").tobytes()
+
+    write_effects(Channel(), music, block, True)
+    assert music.tell() == 8
+    result = np.frombuffer(music.getvalue(), dtype="<i2")
+    assert 28000 < result[0] < 32767 and -32767 < result[1] < -28000
+    assert list(result[2:]) == [1200, -600, 10, 20]
+    with pytest.raises(Problem, match="长度不一致"):
+        write_effects(Channel(), music, block, True)

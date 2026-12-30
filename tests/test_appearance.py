@@ -94,7 +94,7 @@ def test_unsafe_appearance(value):
 
 def test_choices_and_local_only_resolution(tmp_path):
     manifests(tmp_path)
-    config = {"appearance_cache": str(tmp_path)}
+    config = {"appearance_cache": str(tmp_path), "appearance_cloud": False}
     w = Wardrobe(config, None)
     assert set(w.plates) == {"gold", "ai:gold"}
     assert len(w.files) == 6
@@ -154,7 +154,7 @@ async def test_web_appearance_save_and_reload(tmp_path, monkeypatch):
     )
     host = SimpleNamespace(registered_web_apis=[])
     host.register_web_api = Context.register_web_api.__get__(host)
-    config = {"appearance_cache": str(tmp_path)}
+    config = {"appearance_cache": str(tmp_path), "appearance_cloud": False}
     plugin = TaikoAI(host, config)
     _, handler, methods, _ = next(
         r for r in host.registered_web_apis if r[0].endswith("/appearance")
