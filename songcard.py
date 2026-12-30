@@ -377,7 +377,7 @@ def render_help() -> bytes:
             COLOURS["Oni"],
             "演奏",
             "/aiplay [AI 段位] 曲名或编号 [难度]",
-            "/aiplay 14.5 千本樱     /aiplay O1748 里",
+            "/aiplay 超人 千本樱     /aiplay 14.5 O1748 里",
         ),
         (
             703,

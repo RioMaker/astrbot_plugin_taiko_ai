@@ -27,9 +27,9 @@ from .songcard import render_card, render_help
 NAME = "astrbot_plugin_taiko_ai"
 HELP = """太鼓 AI 演奏
 /ai 千本樱    /ai O1748 里
-/aiplay 14.5 千本樱    /aiplay O1748 里
+/aiplay 超人 千本樱    /aiplay 14.5 O1748 里
 /airandom 10    /ai random 松8
-曲名前可加 AI 段位（0～15.5，步长 0.05），省略时使用默认段位。
+曲名前可写段位名（如超人、金超人、金虹达人）或数值（0～15.5，步长 0.05）。省略时使用默认段位。
 演奏默认表鬼。随机只写星级时，从表鬼和里谱中抽一首。
 梅（简单）1–5，竹（一般）1–7，松（困难）1–8，鬼与里 1–10。
 曲库与五维数据来自 OurTaikoNET，感谢 OurTaikoPlay、TaikoLab 和各位谱师。"""
@@ -213,14 +213,17 @@ class TaikoAI(Star):
     )
     @chat_access
     async def cmd_play(self, event: AstrMessageEvent):
-        """输入 /aiplay [AI 段位] 曲名或编号 [难度]，默认表鬼。"""
+        """输入 /aiplay [段位名或数值] 曲名或编号 [难度]，默认表鬼。"""
         async for reply in self._play(event, event.message_str):
             yield reply
 
     async def _play(self, event, message):
         try:
-            args = command(message)
             files = files_from(event)
+            has_chart = any(
+                (f.name or "").lower().endswith((".tja", ".zip")) for f in files
+            )
+            args = command(message, has_chart=has_chart)
             if (
                 args["song"].casefold() in ("帮助", "help")
                 or not args["song"]

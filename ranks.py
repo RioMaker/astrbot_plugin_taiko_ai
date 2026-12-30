@@ -60,6 +60,25 @@ TARGETS = tuple(_targets())
 _TICKS = tuple(t.tick for t in TARGETS)
 
 
+def _named_levels():
+    levels = {"全不可": 0.0, "入门练习": 1 / TICKS_PER_LEVEL}
+    for normal, gold in zip(TARGETS[::2], TARGETS[1::2], strict=True):
+        name = normal.name.removesuffix("合格")
+        levels[name] = levels[normal.name] = normal.tick / TICKS_PER_LEVEL
+        # The dashboard calls the last gold target 金虹达人.
+        for alias in ("金" + name, name + "金合格", gold.name):
+            levels[alias] = gold.tick / TICKS_PER_LEVEL
+    return levels
+
+
+_NAMED_LEVELS = _named_levels()
+
+
+def rank_level(name: str) -> float | None:
+    """Match a complete rank name, leaving song titles untouched."""
+    return _NAMED_LEVELS.get(name.replace("達", "达").replace("級", "级"))
+
+
 @dataclass(frozen=True)
 class Curve:
     precision: float

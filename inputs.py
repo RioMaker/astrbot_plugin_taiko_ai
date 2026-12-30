@@ -15,6 +15,7 @@ from yarl import URL
 
 from .chart import ALIASES, MAX_TJA, Problem
 from .library import AUDIO, MAX_AUDIO
+from .ranks import rank_level
 
 LIMITS = {
     ".tja": MAX_TJA,
@@ -52,7 +53,7 @@ def split_command(raw):
     return fields[0].lstrip("/").casefold(), fields[1] if len(fields) == 2 else ""
 
 
-def command(raw):
+def command(raw, *, has_chart=False):
     tokens = raw.strip().split()[1:]
     args = {}
     title = []
@@ -70,11 +71,17 @@ def command(raw):
     # "Easy" inside a multi-word title intact.
     if title and not title[-1].isdecimal() and title[-1].casefold() in ALIASES:
         args.setdefault("course", title.pop())
-    # Leave a lone integer (even with a difficulty) as a song number. An
-    # explicit level= also lets numeric words stay at the start of a title.
-    if title and title[0] == tokens[0] and "level" not in args:
+    # An explicit level= keeps a leading number or rank in the song title.
+    # A lone rank can be the title itself unless a chart was attached.
+    if "level" in args:
+        if (level := rank_level(args["level"])) is not None:
+            args["level"] = f"{level:g}"
+    elif title and title[0] == tokens[0]:
         first = title[0].replace("．", ".")
-        if (len(title) > 1 or "." in first) and re.fullmatch(
+        if (len(title) > 1 or has_chart) and (level := rank_level(first)) is not None:
+            args["level"] = f"{level:g}"
+            title.pop(0)
+        elif (len(title) > 1 or "." in first) and re.fullmatch(
             r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)", first
         ):
             args["level"] = first

@@ -9,6 +9,10 @@ import pytest
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "strength,description",
+    [("14.5", "AI 14.5（超人金合格～达人合格）"), ("金虹达人", "AI 15.5（金虹达人）")],
+)
+@pytest.mark.parametrize(
     "player",
     [
         "",
@@ -16,7 +20,9 @@ import pytest
     ],
     ids=lambda x: "native" if x else "builtin",
 )
-async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
+async def test_plugin_and_quoted_tja(
+    tmp_path, monkeypatch, player, strength, description
+):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     pytest.importorskip("astrbot")
     from astrbot.api import AstrBotConfig
@@ -76,7 +82,7 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
             Comp.Reply(id=1, chain=[Comp.File(name="test.tja", file=str(file))])
         ]
         event = AstrMessageEvent(
-            "aiplay 14.5",
+            f"aiplay {strength}",
             msg,
             PlatformMetadata("aiocqhttp", "test", "test"),
             "session",
@@ -98,7 +104,7 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
         await scheduler._process_stages(event)
         assert len(replies) == 2
         assert "全良" in replies[-1] and "纯鼓声" in replies[-1], replies
-        assert "AI 14.5（超人金合格～达人合格）" in replies[-1]
+        assert description in replies[-1]
         assert config["level"] == 8
         assert ("OurTaikoPlay 原版音效" if player else "OurTaikoPlay 轻量") in replies[
             -1

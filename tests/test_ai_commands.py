@@ -15,6 +15,7 @@ from ..chart import Problem, course_name, parse
 from ..inputs import command
 from ..library import Library, decode_catalog
 from ..performance import Profile
+from ..ranks import TARGETS, TICKS_PER_LEVEL
 from ..songbook import Result, SongBook, random_filter
 from .test_library import CATALOG
 
@@ -70,6 +71,18 @@ def test_explicit_play_default_wont_fall_through_to_edit():
     "text,level,song,course",
     [
         ("14.5 千本樱", "14.5", "千本樱", "Oni"),
+        ("超人 千本樱", "13", "千本樱", "Oni"),
+        ("金超人　千本樱 里", "13.5", "千本樱", "里"),
+        ("金虹达人 1748", "15.5", "1748", "Oni"),
+        ("金虹達人 O1748 鬼", "15.5", "O1748", "鬼"),
+        ("金五级 Test Song 2", "0.15", "Test Song 2", "Oni"),
+        ("初段 14 里", "1", "14", "里"),
+        ("全不可 示例", "0", "示例", "Oni"),
+        ("超人 里", None, "超人", "里"),
+        ("超人气 星球", None, "超人气 星球", "Oni"),
+        ("我的 超人", None, "我的 超人", "Oni"),
+        ("超人 主题曲 段位=金超人", "13.5", "超人 主题曲", "Oni"),
+        ("曲名 实力＝金虹达人", "15.5", "曲名", "Oni"),
         ("0.95 Test Song 2 松", "0.95", "Test Song 2", "松"),
         ("13 42 里", "13", "42", "里"),
         ("0 示例", "0", "示例", "Oni"),
@@ -85,6 +98,29 @@ def test_explicit_play_default_wont_fall_through_to_edit():
 def test_optional_strength_before_song(text, level, song, course):
     args = command("/aiplay " + text)
     assert (args.get("level"), args["song"], args["course"]) == (level, song, course)
+
+
+def test_rank_aliases_match_all_normal_and_gold_profiles():
+    for normal, gold in zip(TARGETS[::2], TARGETS[1::2], strict=True):
+        name = normal.name.removesuffix("合格")
+        for alias, target in (
+            (name, normal),
+            (normal.name, normal),
+            ("金" + name, gold),
+            (name + "金合格", gold),
+            (gold.name, gold),
+        ):
+            numeric = command(f"/aiplay {target.tick / TICKS_PER_LEVEL:g} 示例")
+            assert command(f"/aiplay {alias} 示例") == numeric
+            assert command(f"/aiplay 示例 段位={alias}") == numeric
+            assert Profile.read(numeric).roll == target.hz
+
+
+def test_rank_with_attachment_and_manual_options():
+    args = command("/aiplay 金超人 里 P2 气球=0 种子=42", has_chart=True)
+    assert args["song"] == "" and args["course"] == "里" and args["side"] == "P2"
+    assert Profile.read(args) == Profile(13.5, 40, 0, 42)
+    assert command("/aiplay 金超人")["song"] == "金超人"
 
 
 def test_strength_and_other_play_options():
@@ -259,6 +295,10 @@ async def test_new_commands_through_astrbot_filters(chat):
         await invoke(f"{cmd} 14.5 O1748 里", True)
         plugin.studio.start.assert_called_with(
             "chat", {"song": "O1748", "course": "里", "level": "14.5"}, []
+        )
+        await invoke(f"{cmd} 金超人 千本樱", True)
+        plugin.studio.start.assert_called_with(
+            "chat", {"song": "千本樱", "course": "Oni", "level": "13.5"}, []
         )
     plugin.songbook = SongBook()
     for cmd in ("/ai random 竹8", "/airandom 竹0"):
