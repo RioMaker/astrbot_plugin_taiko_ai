@@ -21,7 +21,7 @@ from .media import format_elapsed
 from .ourtaiko import LIGHT, player_path
 from .performance import Profile
 from .ranks import panel_scale
-from .service import UPLOAD_CACHE, Studio
+from .service import ESE_SOURCE, PRACTICE, UPLOAD_CACHE, Studio
 from .songbook import AXES, SongBook, is_number
 from .songcard import render_card, render_help
 
@@ -372,7 +372,13 @@ class TaikoAI(Star):
     @page_api
     async def accompaniment(self):
         studio = self.studio
-        song = await studio.library.choose(request.query.get("code", ""))
+        code = request.query.get("code", "").strip()
+        if code in PRACTICE:
+            return json_response(
+                {"code": code, "available": False, "source": ""},
+                headers={"Cache-Control": "no-store"},
+            )
+        song = await studio.library.choose(code)
         player = player_path(studio.config, studio.root)
         local = request.query.get("local_library") == "1" and song.has_recording
         audio, source = await studio.soundtrack(
@@ -381,7 +387,14 @@ class TaikoAI(Star):
         result = {"code": song.code, "available": bool(audio), "source": source}
         if local and not audio:
             result["reference"] = {"sha256": song.sha, "size": song.size}
-            result["shared"] = bool(studio.library.shared)
+            result["shared"] = bool(studio.library.shared or studio.ese.enabled)
+        elif (
+            not audio
+            and song.has_recording
+            and studio.ese.enabled
+            and await studio.ese.available(song)
+        ):
+            result.update(available=True, source=ESE_SOURCE)
         return json_response(
             result,
             headers={"Cache-Control": "no-store"},

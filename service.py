@@ -17,6 +17,7 @@ from .appearance import cache_root, current, normalize, plain
 from .chart import Problem, parse
 from .cloud_looks import DressingRoom
 from .encoder import ffmpeg
+from .ese_link import EseLink
 from .fitting import FittingRoom
 from .inputs import get_attachment, prepare
 from .library import Library, exact_file
@@ -29,6 +30,8 @@ from .theme import Theme
 RETENTION = 1800
 VIDEO_CACHE = 96 << 20
 UPLOAD_CACHE = 128 << 20
+ESE_SOURCE = "Mac ESE 曲库"
+PRACTICE = ("示例", "练习", "demo")
 LOG = logging.getLogger(__name__)
 
 
@@ -65,6 +68,7 @@ class Studio:
         self.folder = self.root / "temporary"
         self.folder.mkdir(exist_ok=True, parents=True)
         (self.root / "audio").mkdir(exist_ok=True)
+        self.ese = EseLink(self.root)
         self.uploads = {}
         self.appearance = current(self.root)
         self.dressing = DressingRoom(self.root, config)
@@ -282,7 +286,7 @@ class Studio:
                         raise Problem("已上传 TJA，请清空歌名或移除谱面后再点歌。")
                     if not audio:
                         song = await asyncio.to_thread(self.library.match_upload, data)
-                elif title in ("示例", "练习", "demo"):
+                elif title in PRACTICE:
                     data = (ASSETS / "demo.tja").read_bytes()
                     source = "内置练习"
                 else:
@@ -304,13 +308,24 @@ class Studio:
                     audio, audio_source = await self.soundtrack(
                         song, player, offline=imported
                     )
+                    if (
+                        not audio
+                        and not imported
+                        and song.has_recording
+                        and self.ese.enabled
+                        and not job.stop.is_set()
+                    ):
+                        job.phase = f"正在从 {ESE_SOURCE} 读取原曲"
+                        audio = await self.ese.fetch(song, folder, job.stop)
+                        if audio:
+                            audio_source = ESE_SOURCE
                     matched = bool(audio)
                 if matched and not credit:
                     credit = " · ".join(filter(None, (song.subtitle, song.title)))
-                if require_music and not audio:
-                    raise Problem("原曲已不可用，请检查已连接曲库或上传配乐。")
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
+                if require_music and not audio:
+                    raise Problem("原曲已不可用，请检查已连接曲库或上传配乐。")
                 chart = await asyncio.to_thread(parse, data, course, route, side)
                 take = await asyncio.to_thread(
                     perform, chart, profile, arcade=bool(theme)
