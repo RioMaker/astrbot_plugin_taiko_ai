@@ -369,8 +369,8 @@ def render_help() -> bytes:
             371,
             COLOURS["Normal"],
             "查歌",
-            "/ai 曲名或编号",
-            "/ai 千本樱     /ai O1748 里",
+            "/ai 曲名、中文名、别名或编号",
+            "/ai 千本樱     /ai QBY     /ai O1748 里",
         ),
         (
             537,

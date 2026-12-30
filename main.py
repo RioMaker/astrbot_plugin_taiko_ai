@@ -28,7 +28,7 @@ from .songcard import render_card, render_help
 NAME = "astrbot_plugin_taiko_ai"
 DEFAULT_PLAY_START_MESSAGE = "已开始准备太鼓演奏，完成后会发送视频和成绩。"
 HELP = """太鼓 AI 演奏
-/ai 千本樱    /ai O1748 里
+/ai 千本樱    /ai QBY    /ai O1748 里
 /aiplay 超人 千本樱    /aiplay 14.5 O1748 里
 /ai 本地    /aiplay L1    点歌自动匹配原曲
 /aiplay 示例 主题=空白    轻量模式使用白底
@@ -174,7 +174,7 @@ class TaikoAI(Star):
     @filter.command("ai", alias={"AI", "太鼓搜", "太鼓搜歌", "taikosearch"})
     @chat_access
     async def cmd_search(self, event: AstrMessageEvent):
-        """查歌用 /ai 曲名，查卡用 /ai O1748 里，查看 /ai help。"""
+        """查歌可用曲名、简称或中文名，查卡用 /ai O1748 里，查看 /ai help。"""
         name, args = split_command(event.message_str)
         if name == "ai":
             verb, rest = split_command(args)

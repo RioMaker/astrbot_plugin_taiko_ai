@@ -15,7 +15,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .chart import LABELS, MAX_TJA, Problem, blocks, number, text_line
+from .chart import LABELS, MAX_TJA, Problem, blocks, chart_titles, number, text_line
 
 SITE = "https://net.ourtaiko.org/api/v2"
 CDN = "https://distrib.ourtaiko.org/"
@@ -70,6 +70,40 @@ def exact_file(root, path, song):
 
 def key(text):
     return "".join(unicodedata.normalize("NFKC", str(text)).casefold().split())
+
+
+def _alias_index() -> dict[str, tuple[str, tuple[str, ...]]]:
+    path = Path(__file__).parent / "assets" / "song_aliases.json"
+    index = {}
+    for title, aliases in json.loads(path.read_text(encoding="utf-8")).items():
+        group = tuple(key(t) for t in (title, *aliases))
+        index.update(dict.fromkeys(group, (title, group)))
+    return index
+
+
+_ALIASES = _alias_index()
+
+
+def search_terms(query: str) -> tuple[str, str | None]:
+    """Use the original spelling as a fallback for charts titled only in Chinese."""
+    group = _ALIASES.get(key(query))
+    if not group:
+        return query, None
+    title, _ = group
+    # Never use short Latin aliases such as IR for substring matches.
+    if title != query and re.search(r"[\u4e00-\u9fff]", query):
+        return title, query
+    return title, None
+
+
+def song_names(*titles: str) -> tuple[str, ...]:
+    """Index aliases only for whole names, never for a subtitle or a partial match."""
+    names = dict.fromkeys(key(t) for t in titles if t)
+    for name in tuple(names):
+        if group := _ALIASES.get(name):
+            _, variants = group
+            names.update(dict.fromkeys(variants))
+    return tuple(names)
 
 
 @dataclass(frozen=True)
@@ -140,13 +174,7 @@ def decode_catalog(data: bytes):
             }
             if not courses:
                 continue
-            names = tuple(
-                dict.fromkeys(
-                    key(t)
-                    for t in [title, *(row.get("titleTranslations") or {}).values()]
-                    if t
-                )
-            )
+            names = song_names(title, *(row.get("titleTranslations") or {}).values())
             entries.append(
                 Song(
                     source,
@@ -190,22 +218,21 @@ def local_metadata(path, revision):
     data = path.read_bytes()
     parts = blocks(data)
     meta, _ = next(iter(parts.values()))
-    title = text_line(meta.get("TITLE") or meta.get("TITLEJA") or "")
-    if not title:
+    titles = chart_titles(meta)
+    if not titles:
         raise Problem("本地曲目缺少曲名。")
     levels = {}
     for (course, _), (fields, _) in parts.items():
         stars = number(fields.get("LEVEL") or 0, "星级", 0, 999)
         levels.setdefault(course, int(stars) if stars.is_integer() else stars)
-    names = tuple(dict.fromkeys(key(t) for t in (title, meta.get("TITLEJA")) if t))
     return Song(
         "local",
         hashlib.sha256(data).hexdigest(),
         path.stem,
-        title,
+        titles[0],
         text_line(meta.get("SUBTITLE", "")).lstrip("+-"),
         levels,
-        names,
+        song_names(*titles),
         "",
         0,
     )
@@ -405,7 +432,9 @@ class Library:
             or len(query) > 128
         ):
             raise Problem("曲库或搜索词无效。")
-        q = key(query).lstrip("#")
+        title, fallback = search_terms(query)
+        q = key(title).lstrip("#")
+        terms = (q, key(fallback)) if fallback else (q,)
         matches = []
         songs = []
         if source in ("all", "local") and not re.fullmatch(r"[of][0-9]{1,12}", q):
@@ -425,7 +454,9 @@ class Library:
                 continue
             if q == s.code.casefold():
                 return [s]
-            if not q or any(q in name for name in s.names) or q in key(s.subtitle):
+            if not q or any(
+                t in name for name in (*s.names, key(s.subtitle)) for t in terms
+            ):
                 matches.append(s)
         if q:
             matches.sort(

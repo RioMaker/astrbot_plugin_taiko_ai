@@ -13,7 +13,16 @@ from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from .chart import COURSES, LABELS, STAR_LIMITS, Problem, course_name, text_line
-from .library import LOCAL_CODE, REMOTE_ERRORS, SITE, SOURCES, key, read_http
+from .library import (
+    LOCAL_CODE,
+    REMOTE_ERRORS,
+    SITE,
+    SOURCES,
+    key,
+    read_http,
+    search_terms,
+    song_names,
+)
 
 AXES = (
     ("stamina", "体力"),
@@ -341,13 +350,20 @@ class SongBook:
             self.cache[url] = (time.monotonic() + 600, result)
             return result
 
-    async def _both(self, sources, *, courses=(None,), **params):
+    async def _both(self, sources, *, courses=(None,), fallback=None, **params):
         keys = [(s, c) for c in courses for s in sources]
+
+        async def fetch(source, course):
+            page = await self._request(
+                source, **params, **({"course": course} if course else {})
+            )
+            if fallback and not page.total:
+                # A fan chart may only have the player's Chinese spelling.
+                return await self._request(source, **dict(params, q=fallback))
+            return page
+
         replies = await asyncio.gather(
-            *(
-                self._request(s, **params, **({"course": c} if c else {}))
-                for s, c in keys
-            ),
+            *(fetch(s, c) for s, c in keys),
             return_exceptions=True,
         )
         pages = {}
@@ -379,8 +395,8 @@ class SongBook:
     async def lookup(self, raw, *, details=True):
         query, course, page = _query(raw, details)
         prefix, number = _number(query)
+        name = query.removeprefix("曲名=")
         if self.library and number is None:
-            name = query.removeprefix("曲名=")
             local = name == "本地" or name.startswith("本地 ")
             term = name.removeprefix("本地").strip() if local else name
             songs = await self.library.search(term, "local")
@@ -411,11 +427,18 @@ class SongBook:
         if number is not None:
             pages, notice = await self._both(sources, number=number)
         else:
-            name = query.removeprefix("曲名=")
             if not name.strip():
                 raise Problem("请输入曲名。")
-            pages, notice = await self._both(sources, q=name, page=page, pageSize=5)
+            title, fallback = search_terms(name)
+            pages, notice = await self._both(
+                sources, q=title, page=page, pageSize=5, fallback=fallback
+            )
         items = [item for p in pages.values() for item in p.items]
+        if number is None:
+            term = key(name)
+            items.sort(
+                key=lambda item: term not in song_names(item.title, item.original)
+            )
         total = sum(p.total for p in pages.values())
         if not items:
             return Result(

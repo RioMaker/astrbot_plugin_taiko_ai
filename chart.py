@@ -9,6 +9,15 @@ from dataclasses import dataclass, field
 MAX_TJA = 4 * 1024**2
 MAX_SECONDS = 600
 COURSES = ("Easy", "Normal", "Hard", "Oni", "Edit")
+TITLE_FIELDS = (
+    "TITLE",
+    "TITLEJA",
+    "TITLEZH",
+    "TITLEZH_TW",
+    "TITLECN",
+    "TITLETW",
+    "TITLEEN",
+)
 LABELS = dict(zip(COURSES, ("简单", "普通", "困难", "鬼", "里")))
 ALIASES = {
     v.casefold(): k for i, k in enumerate(COURSES) for v in (k, str(i), LABELS[k])
@@ -63,6 +72,12 @@ def course_name(value):
 
 def text_line(s):
     return " ".join("".join(c for c in s if c.isprintable()).split())[:100]
+
+
+def chart_titles(meta):
+    return tuple(
+        title for k in TITLE_FIELDS if k in meta and (title := text_line(meta[k]))
+    )
 
 
 def decode(data: bytes):
@@ -174,8 +189,7 @@ def blocks(data: bytes):
             if key in {
                 "COURSE",
                 "LEVEL",
-                "TITLE",
-                "TITLEJA",
+                *TITLE_FIELDS,
                 "SUBTITLE",
                 "BPM",
                 "OFFSET",
@@ -260,7 +274,7 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
     meta, lines = entries[course, side]
     bpm = number(meta.get("BPM", 120), "BPM", 0.01, 100000)
     chart = Chart(
-        text_line(meta.get("TITLE") or meta.get("TITLEJA") or "未命名谱面"),
+        next(iter(chart_titles(meta)), "未命名谱面"),
         course,
         number(meta.get("LEVEL") or 0, "星级", 0, 999),
         bpm,
