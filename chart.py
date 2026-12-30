@@ -15,7 +15,17 @@ ALIASES = {
 }
 ALIASES.update(
     {
+        "梅": "Easy",
+        "竹": "Normal",
+        "一般": "Normal",
+        "松": "Hard",
         "魔王": "Oni",
+        "表魔王": "Oni",
+        "表鬼": "Oni",
+        "里魔王": "Edit",
+        "裏魔王": "Edit",
+        "裏鬼": "Edit",
+        "uraoni": "Edit",
         "表": "Oni",
         "裏": "Edit",
         "里鬼": "Edit",
@@ -25,6 +35,9 @@ ALIASES.update(
         "auto": "auto",
     }
 )
+
+
+STAR_LIMITS = dict(zip(COURSES, (5, 7, 8, 10, 10)))
 
 
 class Problem(ValueError):
@@ -44,7 +57,7 @@ def number(raw, label, low, high):
 def course_name(value):
     key = str(value).strip().casefold()
     if key not in ALIASES:
-        raise Problem("难度可选自动、简单、普通、困难、鬼或里。")
+        raise Problem("难度可选梅（简单）、竹（一般）、松（困难）、鬼（表）或里。")
     return ALIASES[key]
 
 

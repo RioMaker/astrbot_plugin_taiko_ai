@@ -1,4 +1,5 @@
 {
+  "admin_only": {"description":"仅 AstrBot 管理员可用","type":"bool","default":true,"hint":"默认限制本插件的所有聊天指令（含帮助、查询、随机、演奏及旧别名）。关闭后普通用户也可调用。独立页面沿用 AstrBot 管理面板的访问控制。"},
   "renderer": {"description":"演奏界面","type":"string","options":["OurTaikoPlay","内置舞台"],"default":"OurTaikoPlay","hint":"默认录制 OurTaikoPlay 原版单人场景，需要先配置专用录制程序。内置舞台仅在手动选择时启用。"},
   "ourtaiko_player": {"description":"OurTaikoCapture 录制程序","type":"string","default":"","hint":"填写按 renderer/README.md 构建的 OurTaikoCapture 可执行文件或 .app 的绝对路径。留空时从插件数据目录下的 player 文件夹查找，macOS 也会查找 ~/Applications/OurTaikoCapture.app。"},
   "appearance_cloud": {"description":"OurTaiko 云端装扮","type":"bool","default":true,"hint":"读取公开目录及解锁规则。试穿或演奏时由原版客户端只加载选中的可用部件，关闭后仅查看游玩版本机缓存。"},

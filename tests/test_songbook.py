@@ -4,6 +4,7 @@ import asyncio
 import base64
 import io
 import json
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -84,7 +85,7 @@ async def test_detail_cache_and_codes(site):
     assert r.selected.course == "Edit" and s.selected.course == "Oni"
     assert r.track.subtitle == "Artist" and r.track.duration == "03:01"
     assert r.selected.rating.values == tuple(METRICS.values())
-    assert "5.35" in r.message and "/太鼓演奏 O1748 里" in r.message
+    assert "5.35" in r.message and "/aiplay O1748 里" in r.message
     assert r.track.url == "https://net.ourtaiko.org/official/charts/1748"
     assert (await book.lookup("F748")).track.url.endswith("fanmade/charts/748")
     missing = await book.lookup("F900")
@@ -214,6 +215,7 @@ async def test_astrbot_lookup_messages(tmp_path, monkeypatch, site):
 
     plugin = object.__new__(TaikoAI)
     plugin.songbook = SongBook()
+    plugin.studio = SimpleNamespace(config={})
     for handler, text, has_image in (
         (plugin.cmd_search, "太鼓搜 千本樱", False),
         (plugin.cmd_info, "太鼓查 O1748 里", True),
@@ -227,6 +229,7 @@ async def test_astrbot_lookup_messages(tmp_path, monkeypatch, site):
         event = AstrMessageEvent(
             text, msg, PlatformMetadata("aiocqhttp", "test", "test"), "local"
         )
+        event.role = "admin"
         replies = []
         async for _ in call_handler(event, handler):
             if event.get_result() and event.get_result().chain:
@@ -241,4 +244,4 @@ async def test_astrbot_lookup_messages(tmp_path, monkeypatch, site):
             )
             assert "https://net.ourtaiko.org/official/charts/1748" in chain[1].text
         else:
-            assert "/太鼓查 O1748" in chain[0].text
+            assert "/ai O1748" in chain[0].text

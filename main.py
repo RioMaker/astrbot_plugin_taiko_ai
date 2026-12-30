@@ -15,25 +15,44 @@ from astrbot.api.web import error_response, file_response, json_response, reques
 
 from .appearance import normalize
 from .chart import Problem
-from .inputs import LIMITS, command, suffix, validate
+from .inputs import LIMITS, command, split_command, suffix, validate
 from .library import save
 from .ourtaiko import player_path
 from .performance import Profile
 from .service import UPLOAD_CACHE, Studio
-from .songbook import AXES, SongBook
-from .songcard import render_card
+from .songbook import AXES, SongBook, is_number
+from .songcard import render_card, render_help
 
 NAME = "astrbot_plugin_taiko_ai"
 HELP = """太鼓 AI 演奏
-/太鼓搜 关键词 [页=2]
-/太鼓查 歌名或编号 [难度]，例如 /太鼓查 O1748 里
-/太鼓随机 鬼 10
-/太鼓演奏 歌名或编号 鬼 段位=8.5 黄条=25 气球=30
-/太鼓演奏 示例 段位=15.5
-引用 TJA 或含 TJA 和配乐的 ZIP 发送 /太鼓演奏 段位=8
-引用 OGG、MP3 等音频点歌时可加 署名=作者·曲名。无配乐时输出纯鼓声。
-段位 0–15.5，黄条和气球各 0–60 击/秒。可加 种子=411、分支=M 或 P2。"""
+/ai 千本樱    /ai O1748 里
+/aiplay 千本樱    /aiplay O1748 里
+/airandom 10    /ai random 松8
+演奏默认表鬼。随机只写星级时，从表鬼和里谱中抽一首。
+梅（简单）1–5，竹（一般）1–7，松（困难）1–8，鬼与里 1–10。
+曲库与五维数据来自 OurTaikoNET，感谢 OurTaikoPlay、TaikoLab 和各位谱师。"""
 CHUNK = 768 * 1024
+
+
+def chat_access(fn):
+    """Gate every chat alias before resolving a chart, opening an attachment or starting work."""
+
+    @wraps(fn)
+    async def checked(self, event):
+        try:
+            if (
+                self.studio.config.get("admin_only", True) is not False
+                and not event.is_admin()
+            ):
+                yield event.plain_result("太鼓 AI 演奏目前仅限 AstrBot 管理员使用。")
+                return
+            async for reply in fn(self, event):
+                yield reply
+        finally:
+            # AstrBot closes the generator at the first yield after stop_event().
+            event.stop_event()
+
+    return checked
 
 
 def page_api(fn):
@@ -104,9 +123,16 @@ class TaikoAI(Star):
     async def terminate(self):
         await self.studio.close()
 
-    async def _song_reply(self, event, mode):
-        fields = event.message_str.strip().split(maxsplit=1)
-        args = fields[1] if len(fields) == 2 else ""
+    async def _help_reply(self, event):
+        try:
+            async with self.songbook.render_lock:
+                image = await asyncio.to_thread(render_help)
+            return event.chain_result([Comp.Image.fromBytes(image)])
+        except (OSError, ValueError, RuntimeError):
+            logger.exception("帮助图绘制失败，改发文字用法")
+            return event.plain_result(HELP)
+
+    async def _song_reply(self, event, mode, args):
         try:
             if mode == "random":
                 result = await self.songbook.pick(args)
@@ -138,38 +164,66 @@ class TaikoAI(Star):
                 )
             return event.plain_result("\n".join(lines))
 
-    @filter.command("太鼓搜", alias={"太鼓搜歌", "taikosearch"})
+    @filter.command("ai", alias={"AI", "太鼓搜", "太鼓搜歌", "taikosearch"})
+    @chat_access
     async def cmd_search(self, event: AstrMessageEvent):
-        """按歌名或曲号分页搜索官方和自制曲库。"""
-        try:
-            yield await self._song_reply(event, "search")
-        finally:
-            event.stop_event()
+        """查歌用 /ai 曲名，查卡用 /ai O1748 里，查看 /ai help。"""
+        name, args = split_command(event.message_str)
+        if name == "ai":
+            verb, rest = split_command(args)
+            if not args or args.casefold() in ("help", "帮助"):
+                yield await self._help_reply(event)
+                return
+            if verb in ("random", "随机"):
+                yield await self._song_reply(event, "random", rest)
+                return
+            if verb == "play":
+                async for reply in self._play(event, "aiplay " + rest):
+                    yield reply
+                return
+            if verb in ("info", "详情"):
+                yield await self._song_reply(event, "info", rest)
+                return
+            if is_number(verb):
+                yield await self._song_reply(event, "info", args)
+                return
+        yield await self._song_reply(event, "search", args)
 
     @filter.command("太鼓查", alias={"太鼓查歌", "taikoinfo"})
+    @chat_access
     async def cmd_info(self, event: AstrMessageEvent):
-        """查询指定难度的曲目信息卡与五维雷达图，如 /太鼓查 O1748 里。"""
-        try:
-            yield await self._song_reply(event, "info")
-        finally:
-            event.stop_event()
+        """按曲名或曲号查询五维雷达图。"""
+        yield await self._song_reply(event, "info", split_command(event.message_str)[1])
 
-    @filter.command("太鼓随机", alias={"taikorandom"})
+    @filter.command(
+        "airandom", alias={"AIRANDOM", "aiRandom", "太鼓随机", "taikorandom"}
+    )
+    @chat_access
     async def cmd_random(self, event: AstrMessageEvent):
-        """按难度和星级随机抽取曲目，如 /太鼓随机 鬼 10。"""
-        try:
-            yield await self._song_reply(event, "random")
-        finally:
-            event.stop_event()
+        """随机表里魔王用 /airandom 10，指定难度用 /ai random 松8。"""
+        yield await self._song_reply(
+            event, "random", split_command(event.message_str)[1]
+        )
 
-    @filter.command("太鼓演奏", alias={"taikoai", "太鼓AI"})
+    @filter.command(
+        "aiplay", alias={"AIPLAY", "aiPlay", "太鼓演奏", "taikoai", "太鼓AI"}
+    )
+    @chat_access
     async def cmd_play(self, event: AstrMessageEvent):
-        """指定曲目或引用谱面生成 AI 演奏视频，发送 /太鼓演奏 查看用法。"""
+        """输入 /aiplay 曲名或编号 [难度]，默认表鬼。"""
+        async for reply in self._play(event, event.message_str):
+            yield reply
+
+    async def _play(self, event, message):
         try:
-            args = command(event.message_str)
+            args = command(message)
             files = files_from(event)
-            if args["song"] in ("帮助", "help") or not args["song"] and not files:
-                yield event.plain_result(HELP)
+            if (
+                args["song"].casefold() in ("帮助", "help")
+                or not args["song"]
+                and not files
+            ):
+                yield await self._help_reply(event)
                 return
             _, job = self.studio.start("chat", args, files)
             yield event.plain_result("已开始准备太鼓演奏，完成后会发送视频和成绩。")
@@ -196,9 +250,6 @@ class TaikoAI(Star):
         except Exception:  # noqa: BLE001
             logger.exception("太鼓演奏请求失败")
             yield event.plain_result("演奏请求失败，请检查配置和日志。")
-        finally:
-            # AstrBot closes the generator on the first yield after stop_event().
-            event.stop_event()
 
     @page_api
     async def defaults(self):

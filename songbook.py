@@ -12,7 +12,7 @@ import unicodedata
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
-from .chart import COURSES, LABELS, Problem, course_name, text_line
+from .chart import COURSES, LABELS, STAR_LIMITS, Problem, course_name, text_line
 from .library import REMOTE_ERRORS, SITE, SOURCES, read_http
 
 AXES = (
@@ -196,7 +196,7 @@ class Track:
             lines.append(f"谱面来源  {self.maker}")
         lines.append(self.url)
         if self.playable:
-            cmd = f"/太鼓演奏 {self.code} {LABELS[selected.course]}"
+            cmd = f"/aiplay {self.code} {LABELS[selected.course]}"
             branch = {"普通": "N", "玄人": "E", "达人": "M"}.get(rating.route)
             if branch:
                 cmd += f" 分支={branch}"
@@ -230,9 +230,13 @@ def _number(query):
     return match[1], int(match[2])
 
 
+def is_number(token):
+    return _number(token)[1] is not None
+
+
 def _query(raw, details):
     if not raw.strip() or len(raw) > 160:
-        raise Problem("请输入歌名或曲库编号，例如 /太鼓查 O1748 里 或 /太鼓搜 千本樱。")
+        raise Problem("请输入歌名或曲库编号，例如 /ai O1748 里 或 /ai 千本樱。")
     course = "auto"
     page = 1
     tokens = raw.split()
@@ -254,12 +258,38 @@ def _query(raw, details):
     return query, course, page
 
 
+def random_filter(raw):
+    """A bare star count and 魔王 both draw from the two Oni courses."""
+    text = unicodedata.normalize("NFKC", raw).strip().casefold()
+    usage = "随机格式为 /airandom 10 或 /ai random 松8。"
+    if len(text) > 64:
+        raise Problem(usage)
+    match = re.fullmatch(r"([^0-9\s★☆*+.-]*)(?:\s*[★☆*]?\s*([+-]?[0-9]+)\s*星?)?", text)
+    if not match:
+        raise Problem(usage)
+    label, amount = match.groups()
+    if label in ("", "魔王", "自动", "auto"):
+        courses = ("Oni", "Edit")
+    else:
+        courses = (course_name(label),)
+    level = int(amount) if amount is not None else None
+    maximum = STAR_LIMITS[courses[0]]
+    if level is not None and not 1 <= level <= maximum:
+        name = label or "魔王（表／里）"
+        raise Problem(f"参数超限，{name}的星级范围为 1–{maximum}，收到 {level}。")
+    return courses, level
+
+
 class SongBook:
     """The public site provides ratings only in chart details. Never cache audio or PNGs."""
 
     def __init__(self):
         self.cache = {}
-        self.lock = {source: asyncio.Lock() for source in SOURCES}
+        # Independent course counts can load in parallel. Identical requests
+        # still share the first response, with a bounded set of locks.
+        self.lock = {
+            (source, c): asyncio.Lock() for source in SOURCES for c in (None, *COURSES)
+        }
         self.render_lock = asyncio.Lock()
 
     @staticmethod
@@ -276,7 +306,7 @@ class SongBook:
     async def _request(self, source, number=None, **params):
         suffix = f"/{number}" if number is not None else "?" + urlencode(params)
         url = f"{SITE}/sources/{source}/charts{suffix}"
-        async with self.lock[source]:
+        async with self.lock[source, params.get("course")]:
             hit = self.cache.get(url)
             if hit and hit[0] > time.monotonic():
                 return hit[1]
@@ -308,23 +338,29 @@ class SongBook:
             self.cache[url] = (time.monotonic() + 600, result)
             return result
 
-    async def _both(self, sources, **params):
+    async def _both(self, sources, *, courses=(None,), **params):
+        keys = [(s, c) for c in courses for s in sources]
         replies = await asyncio.gather(
-            *(self._request(s, **params) for s in sources), return_exceptions=True
+            *(
+                self._request(s, **params, **({"course": c} if c else {}))
+                for s, c in keys
+            ),
+            return_exceptions=True,
         )
         pages = {}
         failed = []
-        for source, result in zip(sources, replies):
+        for (source, course), result in zip(keys, replies):
             if isinstance(result, Problem):
-                failed.append("官方" if source == "official" else "自制")
+                origin = "官方" if source == "official" else "自制"
+                failed.append(origin + (LABELS[course] + "谱" if course else "曲库"))
             elif isinstance(result, BaseException):
                 raise result
             else:
-                pages[source] = result
+                pages[source, course] = result
         if not pages:
             raise Problem("OurTaikoNET 暂时无法提供曲目信息，请稍后再试。")
         notice = (
-            "、".join(failed) + "曲库暂不可用，仅显示已查到的结果。\n" if failed else ""
+            "、".join(failed) + "暂不可用，仅显示已查到的结果。\n" if failed else ""
         )
         return pages, notice
 
@@ -369,42 +405,40 @@ class SongBook:
         lines = [notice + f"共 {total} 首 · O 官方 / F 自制"]
         lines.extend(item.summary() for item in items)
         if number is None and any(p.total > page * 5 for p in pages.values()):
-            lines.append(f"下一页 /太鼓搜 {query} 页={page + 1}")
+            lines.append(f"下一页 /ai {query} 页={page + 1}")
         hint = (" " + LABELS[course]) if course in LABELS else ""
-        lines.append(f"/太鼓查 {items[0].code}{hint}")
+        lines.append(f"/ai {items[0].code}{hint}")
         if not details and items[0].playable:
-            lines.append(f"/太鼓演奏 {items[0].code} 段位=8")
+            lines.append(f"/aiplay {items[0].code} {LABELS[items[0].select().course]}")
         return Result("\n".join(lines))
 
     async def pick(self, raw):
-        args = raw.split()
-        if len(args) > 2:
-            raise Problem("用法 /太鼓随机 鬼 10，可省略星级或全部参数。")
-        course = course_name(args[0]) if args else "Oni"
-        if course == "auto":
-            course = "Oni"
-        params = {"course": course, "pageSize": 1}
-        if len(args) == 2:
-            if not re.fullmatch("10|[1-9]", args[1]):
-                raise Problem("随机星级应为 1 到 10。")
-            params["level"] = int(args[1])
-        pages, notice = await self._both(SOURCES, page=1, **params)
+        courses, level = random_filter(raw)
+        params = {"pageSize": 1}
+        if level is not None:
+            params["level"] = level
+        pages, notice = await self._both(SOURCES, courses=courses, page=1, **params)
         count = sum(p.total for p in pages.values())
         if not count:
             return Result(notice + "没有找到这个难度和星级的谱面。")
-        # Draw one index over both sources so a small library isn't overweighted.
+        # The draw is uniform over matching (source, chart, course) entries.
+        # A song with both Oni and Edit counts once for each matching chart.
         index = random.randrange(count)
-        for source, page in pages.items():
+        for (source, course), page in pages.items():
             if index < page.total:
                 chosen = (
                     page
                     if not index
-                    else await self._request(source, page=index + 1, **params)
+                    else await self._request(
+                        source, course=course, page=index + 1, **params
+                    )
                 )
                 if not chosen.items:
                     break
                 card = await self._card(chosen.items[0], course, notice)
-                if "level" in params and card.selected.level != params["level"]:
+                if not 1 <= card.selected.level <= STAR_LIMITS[course] or (
+                    level is not None and card.selected.level != level
+                ):
                     break
                 return card
             index -= page.total

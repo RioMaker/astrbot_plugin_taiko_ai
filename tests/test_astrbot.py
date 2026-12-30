@@ -42,6 +42,7 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
     config = AstrBotConfig(str(tmp_path / "config.json"), schema=schema)
     assert config["level"] == 8 and config["balloon"] == 30
 
+    assert config["admin_only"] is True
     assert config["renderer"] == "OurTaikoPlay"
     if player:
         config["ourtaiko_player"] = player
@@ -75,6 +76,7 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
             PlatformMetadata("aiocqhttp", "test", "test"),
             "session",
         )
+        event.role = "admin"
         event.send = AsyncMock()
         replies = []
 

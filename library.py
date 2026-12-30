@@ -276,15 +276,23 @@ class Library:
     async def choose(self, query):
         if not query.strip():
             raise Problem("请指定歌名、曲库编号，或附带 TJA。")
-        matches = await self.search(query)
-        exact = [s for s in matches if key(query) in s.names]
-        if exact:
-            matches = exact
+        # Numeric IDs are scoped to each source. Do not mistake a duplicate
+        # number for a unique song or choose the first library silently.
+        number = key(query).lstrip("#")
+        if re.fullmatch("[0-9]{1,12}", number):
+            matches = [
+                s for s in await self.catalog() if s.code[1:] == str(int(number))
+            ]
+        else:
+            matches = await self.search(query)
+            exact = [s for s in matches if key(query) in s.names]
+            if exact:
+                matches = exact
         if not matches:
-            raise Problem("未找到曲目，请用 /太鼓搜 关键词 查找，或直接导入谱面。")
+            raise Problem("未找到曲目，请用 /ai 关键词 查找，或直接导入谱面。")
         if len(matches) > 1:
             raise Problem(
-                "找到多首曲目，请用 /太鼓演奏 编号 点歌。\n"
+                "找到多首曲目，请用 /aiplay 编号 点歌。\n"
                 + "\n".join(s.summary() for s in matches[:8])
             )
         return matches[0]

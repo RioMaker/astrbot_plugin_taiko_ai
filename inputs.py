@@ -13,7 +13,7 @@ from pathlib import Path
 import aiohttp
 from yarl import URL
 
-from .chart import MAX_TJA, Problem
+from .chart import ALIASES, MAX_TJA, Problem
 from .library import AUDIO, MAX_AUDIO
 
 LIMITS = {
@@ -44,22 +44,32 @@ KEYS = {
 }
 
 
+def split_command(raw):
+    fields = raw.strip().split(maxsplit=1)
+    if not fields:
+        return "", ""
+    return fields[0].lstrip("/").casefold(), fields[1] if len(fields) == 2 else ""
+
+
 def command(raw):
     tokens = raw.strip().split()[1:]
     args = {}
     title = []
     for token in tokens:
-        if token in ("简单", "普通", "困难", "鬼", "里", "裏"):
-            args["course"] = token
-        elif token.upper() in ("P1", "P2"):
+        if token.upper() in ("P1", "P2"):
             args["side"] = token.upper()
         elif re.match(r"^\w+[=＝]", token):
             name, value = re.split("[＝=]", token, 1)
             if name.lower() not in KEYS or not value:
-                raise Problem(f"无法识别参数 {name[:20]}，请发送 /太鼓演奏 帮助。")
+                raise Problem(f"无法识别参数 {name[:20]}，请发送 /ai help。")
             args[KEYS[name.lower()]] = value
         else:
             title.append(token)
+    # Only a trailing difficulty is a selector. Keep numbers and words like
+    # "Easy" inside a multi-word title intact.
+    if title and not title[-1].isdecimal() and title[-1].casefold() in ALIASES:
+        args.setdefault("course", title.pop())
+    args.setdefault("course", "Oni")
     args["song"] = " ".join(title)
     return args
 

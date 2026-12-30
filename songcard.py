@@ -11,7 +11,7 @@ from pathlib import Path
 import qrcode
 from PIL import Image, ImageDraw, ImageFont, PngImagePlugin
 
-from .chart import COURSES, LABELS
+from .chart import COURSES, LABELS, STAR_LIMITS
 from .songbook import AXES, Difficulty, Track
 from .stage import FONT, GLYPHS
 
@@ -132,7 +132,7 @@ class Card:
         self.text(53, 128, name[:split], 44, PAPER, width=525)
         self.text(53, 181, name[split:].lstrip(), 44, PAPER, width=525)
 
-    def header(self, song):
+    def banner(self, label, code):
         d = self.draw
         d.rectangle(_box(0, 0, W, 298), NAVY)
         for y in range(0, 320, 34):
@@ -209,8 +209,11 @@ class Card:
         d.rectangle(_box(0, 294, W, 12), "#F76549")
         d.rectangle(_box(0, 306, W, H - 306), PAPER)
         d.rounded_rectangle(_box(54, 39, 158, 46), 23 * S, "#FFCF78")
-        self.text(133, 61, song.origin, 26, NAVY, "mm")
-        self.text(233, 61, song.code, 33, "#FFDA91", width=332)
+        self.text(133, 61, label, 26, NAVY, "mm")
+        self.text(233, 61, code, 33, "#FFDA91", width=332)
+
+    def header(self, song):
+        self.banner(song.origin, song.code)
 
         def supported(value):
             # Headless servers may have only the small bundled font. The
@@ -352,3 +355,70 @@ def render_card(song: Track, chosen: Difficulty) -> bytes:
     card.details(song, chosen)
     card.radar(chosen)
     return card.finish(song)
+
+
+@lru_cache(maxsize=1)
+def render_help() -> bytes:
+    """A single reusable guide. Help never needs a network or game connection."""
+    card = Card()
+    card.banner("指令帮助", "/ai help")
+    card.title("太鼓 AI 演奏")
+    card.text(57, 235, "查歌  ·  点歌  ·  随机选谱", 30, "#F7DEC8")
+    for y, colour, label, syntax, example in (
+        (
+            371,
+            COLOURS["Normal"],
+            "查歌",
+            "/ai 曲名或编号",
+            "/ai 千本樱     /ai O1748 里",
+        ),
+        (
+            537,
+            COLOURS["Oni"],
+            "演奏",
+            "/aiplay 曲名或编号 [难度]",
+            "/aiplay 千本樱     /aiplay O1748 里",
+        ),
+        (
+            703,
+            COLOURS["Edit"],
+            "随机",
+            "/airandom [难度] [星级]",
+            "/airandom 10     /ai random 松8",
+        ),
+    ):
+        card.draw.rounded_rectangle(_box(51, y - 25, 110, 52), 16 * S, colour)
+        card.text(106, y, label, 28, "white", "mm")
+        card.text(194, y, syntax, 39, NAVY, width=735)
+        card.text(195, y + 62, example, 31, colour, width=736)
+        if label != "随机":
+            card.path([(53, y + 109), (947, y + 109)], RULE)
+    card.text(
+        54,
+        835,
+        "演奏默认表鬼。随机只写星级时，从表鬼和里谱中抽一首。",
+        28,
+        MUTED,
+        width=893,
+    )
+    for i, (course, label, example) in enumerate(
+        zip(
+            COURSES,
+            ("梅 · 简单", "竹 · 一般", "松 · 困难", "鬼 · 表谱", "里 · 里谱"),
+            ("梅1", "竹3", "松8", "鬼8", "里9"),
+        )
+    ):
+        x = 50 + 183 * i
+        card.draw.rounded_rectangle(_box(x, 895, 167, 171), 19 * S, "#F2ECDF")
+        card.text(x + 84, 931, label, 26, COLOURS[course], "mm", width=155)
+        card.text(x + 84, 982, f"★ 1–{STAR_LIMITS[course]}", 32, NAVY, "mm")
+        card.text(x + 84, 1034, example, 26, COLOURS[course], "mm")
+    card.draw.rectangle(_box(0, 1112, W, H - 1112), NAVY)
+    card.text(53, 1166, "曲库与五维数据  ·  OurTaikoNET", 31, "#FFDA91", width=898)
+    card.text(
+        53, 1221, "感谢 OurTaikoPlay、TaikoLab 和各位谱师的支持", 27, PAPER, width=898
+    )
+    out = card.im.resize((W, H), Image.Resampling.LANCZOS)
+    data = io.BytesIO()
+    out.save(data, "PNG")
+    return data.getvalue()
