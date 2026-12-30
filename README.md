@@ -4,7 +4,7 @@
 
 ## 安装和首次试奏
 
-1. 在 AstrBot 插件管理中导入插件 ZIP，或将本仓库放在 `data/plugins/astrbot_plugin_taiko_ai/`，让 AstrBot 安装[依赖](requirements.txt)并加载插件。
+1. 在 AstrBot 插件管理中选择从 GitHub 安装，填入 `https://github.com/RioMaker/astrbot_plugin_taiko_ai`。也可以[下载 ZIP](https://github.com/RioMaker/astrbot_plugin_taiko_ai/archive/refs/heads/main.zip) 后导入，或将仓库克隆到 `data/plugins/astrbot_plugin_taiko_ai/`。等待 AstrBot 安装[依赖](requirements.txt)并加载插件。
 2. 齿轮配置的「演奏界面」选「OurTaikoPlay 轻量」，「轻量主题素材目录」先留空。默认 30 FPS，低配置服务器可选 20 FPS。从 0.8.x 升级时，旧值 `OurTaikoPlay` 自动按轻量模式处理，已选的「内置舞台」则保持不变。
 3. 在「扩展功能 → 太鼓 AI 演奏」点击「选择示例」，再点「生成演奏视频」。也可以用 AstrBot 管理员账号发送 `/aiplay 14.5 示例`。[练习谱](assets/demo.tja)离线可用。
 4. 试奏完成后可直接预览和下载。聊天端会先收到准备提示，随后是视频与成绩。若平台不接受视频，请在面板生成并下载。
