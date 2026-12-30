@@ -312,6 +312,11 @@ class ResultBoard:
         self.take = take
         self.layers = layers
         self.hero = hero
+        self.reaction = None
+        if "player" not in layers and "stamp0" in layers:
+            stamp = layers.get("rating_good" if sequence.clear else "rating_bad")
+            if stamp is not None:
+                self.reaction = stamp.resize((144, 144), Image.Resampling.LANCZOS)
         self.normal = Backdrop(layers, False)
         self.success = Backdrop(layers, True) if self.seq.clear else None
         self.panel = panel(take, look, layers)
@@ -332,7 +337,7 @@ class ResultBoard:
         )
         key = CROWNS.get(stats.grade)
         self.crown = (
-            (layers.get(key) or ui_tile(key, (72, 60)))
+            (layers.get(key) or layers.get("multi_" + key) or ui_tile(key, (72, 60)))
             if sequence.clear and key
             else None
         )
@@ -370,7 +375,11 @@ class ResultBoard:
             if size > 0:
                 star(d, 480 + j * 119 % 483, 103 + j * 83 % 390, 13 * size, WHITE)
         im.paste(self.panel, (0, 0), self.panel)
-        paste(im, self.hero[int(t * 8) % len(self.hero)], 119, 394)
+        if self.reaction is not None and since >= 0:
+            bounce = 13 * math.sin(math.pi * min(1, since / 0.42))
+            paste(im, self.reaction, 119, 390 - bounce + 2 * math.sin(7 * since))
+        else:
+            paste(im, self.hero[int(t * 8) % len(self.hero)], 119, 394)
         if now >= seq.fade_end:
             x, y, _, h = RESULT["Bar"]
             meter(

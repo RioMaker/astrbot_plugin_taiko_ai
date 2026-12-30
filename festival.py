@@ -318,6 +318,46 @@ def scenery():
     return header(), night_market()
 
 
+def lantern_stage(room):
+    """Keep the hanging lights round, then fit the wave-patterned floor below."""
+    top = room.resize((W, 540), Image.Resampling.LANCZOS)
+    scene = top.crop((0, 0, W, 270))
+    bottom = top.crop((0, 270, W, 540))
+    fade = Image.linear_gradient("L").resize((W, 270))
+    scene.paste(bottom, (0, 0), fade.point(lambda v: max(0, min(255, (v - 95) * 3))))
+    stage = Art(W, 44, opaque=True)
+    stage.gradient(0, 25, "#f58636", "#bd2840")
+    for x in range(-30, W + 30, 40):
+        stage.box(x, 17, 20, 28, IVORY)
+        stage.box(x + 20, 17, 20, 28, "#ef3d26")
+    for y, h, color in ((0, 3, INK), (3, 3, GOLD), (12, 6, INK)):
+        stage.box(0, y, W, h, color)
+    scene.paste(stage.finish(), (0, 226))
+    return scene
+
+
+def fireworks(im, beat):
+    """Launch each shell on the beat. Sparks decelerate and fall under gravity."""
+    draw = ImageDraw.Draw(im)
+    for i, (x, y, color) in enumerate(
+        ((90, 365, GOLD), (585, 345, CYAN), (850, 360, "#ff9782"), (370, 369, IVORY))
+    ):
+        age = (beat - i) % 4
+        if age > 1.9:
+            continue
+        radius = 84 * (1 - math.exp(-1.8 * age))
+        for j in range(24):
+            angle = j * math.pi / 12 + 0.25 * i
+            length = radius * (0.74 if j % 2 else 1)
+            dx, dy = math.cos(angle) * length, math.sin(angle) * length
+            drop = 10 * age**2
+            draw.line(
+                (x + dx * 0.91, y + dy * 0.91 + drop, x + dx, y + dy + drop),
+                color,
+                max(1, round(3 - age * 1.3)),
+            )
+
+
 def fan(p, x, y, k, fill):
     edge = []
     for j in range(9):
@@ -389,8 +429,8 @@ def face(p, x, y, kind, blink, accent, cream):
     flower(p, x, y - 24, 6, cream, accent)
 
 
-def dancer(kind, step):
-    """Twenty-four poses per two beats. The paws and fans pivot with the sleeves."""
+def dancer(kind, step, stamp=None):
+    """The paws and fans pivot with the sleeves. A stamp can supply the face."""
     p = Art(214, 202, 2)
     coat, accent, cream = (
         ("#ec4932", "#047f89", IVORY),
@@ -438,11 +478,17 @@ def dancer(kind, step):
     p.poly([(x - 17, y + 12), (x + 17, y + 12), (x, y + 51)], IVORY, INK, 2)
     p.box(x - 27, y + 39, 54, 12, INK, 3)
     p.box(x - 25, y + 43, 50, 4, GOLD, 1)
-    if kind == 3:
+    if stamp is not None:
+        head = stamp.rotate(10 * sway, resample=Image.Resampling.BICUBIC, expand=True)
+        side = round(head.width * 0.8 * p.s)
+        head = head.resize((side, side), Image.Resampling.LANCZOS)
+        p.image.alpha_composite(head, (x * p.s - side // 2, (y - 28) * p.s - side // 2))
+    elif kind == 3:
         for sign in [-1, 1]:
             p.oval(x + sign * 24, y - 66, 11, 23, cream, INK, 3)
             p.oval(x + sign * 24, y - 66, 5, 14, "#f69686")
-    face(p, x, y - 24, kind, step in (5, 6, 17, 18), accent, cream)
+    if stamp is None:
+        face(p, x, y - 24, kind, step in (5, 6, 17, 18), accent, cream)
     return p.finish()
 
 
@@ -452,8 +498,8 @@ def troupe(kind, step):
     return dancer(kind, step).resize((side, side), Image.Resampling.LANCZOS)
 
 
-def portrait(colors, step):
-    """The fox drummer moves the mallets independently of the backing dancers."""
+def portrait(colors, step, stamp=None):
+    """The drummer moves the mallets independently of the backing dancers."""
     p = Art(175, 145, 2)
     coat, accent, cream = colors
     a = step * math.tau / 8
@@ -463,7 +509,12 @@ def portrait(colors, step):
         p.oval(x + side * 23, 128, 15, 10, cream, INK, 3)
     p.box(x - 31, y + 20, 62, 51, coat, 14, INK, 3)
     p.poly([(x - 19, y + 21), (x + 18, y + 21), (x, y + 60)], cream, INK, 2)
-    face(p, x, y, 0, step in (1, 5), accent, cream)
+    if stamp is None:
+        face(p, x, y, 0, step in (1, 5), accent, cream)
+    else:
+        side = 105 * p.s
+        head = stamp.resize((side, side), Image.Resampling.LANCZOS)
+        p.image.alpha_composite(head, (x * p.s - side // 2, y * p.s - side // 2))
     # Barrel, hoops and tacks.
     p.box(x - 41, 105, 82, 35, "#a83620", 14, INK, 3)
     for i in range(-3, 4):
@@ -474,8 +525,9 @@ def portrait(colors, step):
         lift = (1 + side * math.sin(a)) / 2
         px, py = x + side * 55, 106 - lift * 28
         tx, ty = x + side * (14 + 56 * lift), 108 - 80 * lift
-        p.line([(x + side * 27, 102), (px, py)], INK, 21)
-        p.line([(x + side * 27, 102), (px, py)], coat, 15)
+        arm = (x + side * 27, 102) if stamp is None else (x + side * 37, y + 28)
+        p.line([arm, (px, py)], INK, 21)
+        p.line([arm, (px, py)], coat, 15)
         p.line([(px, py), (tx, ty)], INK, 10)
         p.line([(px, py), (tx, ty)], "#ffd792", 5)
         p.oval(tx, ty, 5, 6, IVORY, INK, 2)

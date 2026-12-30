@@ -26,6 +26,19 @@ STRIPS = {
     "difficulty": ("result/score/difficulty", 320, 96, 5),
 }
 PICTURES = {
+    "judge_panel": ("game/judge_counter/panel", (64, 64)),
+    "judge_bar": ("game/judge_counter/bar", (68, 34)),
+    "rate_dot": ("game/judge_counter/rate_dot", (22, 64)),
+    "rate_percent": ("game/judge_counter/rate_percent", (46, 64)),
+    # Project-drawn assets from OurTaikoPlay. Keep their names separate from
+    # the stage, costume and result files so explicit theme layers take priority.
+    "room": ("multi/room_bg", (960, 540)),
+    **{f"stamp{i}": (f"multi/stamps/{i}", (160, 160)) for i in (0, 1, 2, 3, 5, 9, 12)},
+    **{f"rating_{k}": (f"rating/{k}", (160, 160)) for k in ("good", "bad")},
+    **{
+        f"multi_crown_{k}": (f"multi/crown_{k}", (80, 65))
+        for k in ("clear", "fc", "dfc")
+    },
     **{
         key: (f"game/hit_effect/judge_{src}", (72, 40))
         for key, src in (("良", "good"), ("可", "ok"), ("不可", "bad"))

@@ -81,7 +81,9 @@ def stamp(
         lines.append(
             f"UI: OurTaikoPlay (OurTaiko) {SCENE['revision'][:8]} · GPL-3.0 · {theme.sound}"
         )
-        if theme.paths:
+        if "stamp0" in theme.paths and "player" not in theme.paths:
+            lines.append("OurTaikoPlay · Multi / Rating · GPL-3.0")
+        elif theme.paths:
             lines.append("主题素材 OurTaikoPlay / YataiDON")
     if native:
         lines.append("舞台来源 OurTaikoPlay · YataiDON (Yono / Yonokid) · PyTaikoGreen")

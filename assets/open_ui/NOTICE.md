@@ -28,6 +28,10 @@
 
 [祭典舞台和二维角色](../../festival.py)由插件绘制。导出脚本不会复制第三方贴图、模型或音频。重新导出的方法见[开发验证](../../README.md#开发验证)。
 
+## 从本机源码工程加载的可选图层
+
+2026-12-30，轻量渲染器增加了对同一版本中项目自绘素材的支持。单人判定栏使用 `Art/game/judge_counter/` 中的面板、条形底图和良率符号。面板来源见[导入清单的说明](https://github.com/OurTaiko/OurTaikoPlay/blob/433179a681286d4b55deee01ee8177a4b70b57bb/Documentation/ImportedAssets.json)。[联机演奏](https://github.com/OurTaiko/OurTaikoPlay/blob/433179a681286d4b55deee01ee8177a4b70b57bb/Assets/OurTaiko/Art/multi/PROVENANCE.md)的房间背景、贴图表情、皇冠和[谱面评价](https://github.com/OurTaiko/OurTaikoPlay/blob/433179a681286d4b55deee01ee8177a4b70b57bb/Assets/OurTaiko/Art/rating/PROVENANCE.md)的表情按 GPL-3.0 提供，原绘图代码为上游的 `Documentation/multi-art.swift` 和 `Documentation/rating-art.swift`。插件将图层适配到单人画面，按节拍和击打时间计算二维动作。原文件从主题目录按需读取，不随标准安装包分发。
+
 ## 重新生成
 
 开发者在 macOS 插件根目录执行以下命令即可重新生成本目录中的 PNG。这些 PNG 可直接随插件加载，无需执行脚本或访问网络。

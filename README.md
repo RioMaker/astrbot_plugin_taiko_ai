@@ -46,8 +46,13 @@ python -m astrbot_plugin_taiko_ai song.tja --course Oni --audio song.ogg -o song
 
 [加载器](theme.py)按下表的相对路径读取。主题目录可只提供部分文件，其他图层由插件绘制。传入完整源码工程时，从其 `Assets/OurTaiko/` 开始查找。
 
+从 0.13.1 起，即使本机只有部分 Git LFS 文件，也可以直接使用 OurTaikoPlay 自绘的判定栏、联机房间背景、表情和皇冠。用 `--theme` 或 `theme_dir` 指向该工程即可。插件用表情图绘制二维鼓手和五位伴舞，Go-Go、失误和结算时会切换表情。自备角色、伴舞、舞台和单人结算皇冠优先。若没有成对的鼓声文件，继续使用合成鼓声。
+
 | 主题目录下的文件 | 用途 |
 | --- | --- |
+| `Art/game/judge_counter/{panel,bar,rate_dot,rate_percent}.png` | 单人判定栏与良率符号。面板和条形底图成对使用 |
+| `Art/multi/room_bg.png`、`Art/multi/stamps/{0,1,2,3,5,9,12}.png` | 灯笼夜景、鼓手和五位伴舞的表情 |
+| `Art/multi/crown_{clear,fc,dfc}.png`、`Art/rating/{good,bad}.png` | 结算皇冠和通关、未通关表情 |
 | `player.png` | 演奏和结算共用的角色。自备角色保留图像原配色，面板的三色设置用于内置鼓手 |
 | `dancers/0.png` 至 `dancers/4.png` | 按中、左、右、最左、最右分配伴舞 |
 | `header.png`、`scene.png`、`clear.png`、`footer.png` | 上景、下景、通关景和前景。上景建议 960 × 138，其余 960 × 270，前景最后叠加 |

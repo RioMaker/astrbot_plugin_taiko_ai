@@ -217,3 +217,52 @@ def test_standalone_with_long_audio_and_no_capture(tmp_path, monkeypatch, capsys
     assert len(track) / media.RATE == pytest.approx(20.75, abs=0.04)
     assert track[5 * media.RATE : 6 * media.RATE].max() > 3000
     assert np.max(np.abs(track[6 * media.RATE :])) < 100
+
+
+def test_open_checkout_layers_follow_actual_input_and_seek(tmp_path):
+    root = tmp_path / "Assets/OurTaiko"
+    for key, size, color in (
+        ("room", (960, 540), "navy"),
+        ("judge_panel", (64, 64), "lime"),
+        ("judge_bar", (68, 34), "white"),
+        ("stamp0", (160, 160), "magenta"),
+        ("stamp2", (160, 160), "orange"),
+        ("stamp9", (160, 160), "cyan"),
+        ("rating_good", (160, 160), "yellow"),
+        ("multi_crown_dfc", (64, 52), "blue"),
+    ):
+        Image.new("RGBA", size, color).save(resource(root, key))
+    resource(root, "crown_dfc").write_text(
+        "version https://git-lfs.github.com/spec/v1\n"
+    )
+    theme = Theme.read({"theme_dir": str(tmp_path)})
+    play = Playback(demo(14.5), theme)
+    before = play.frame(2.1)
+    assert before.getpixel((40, 321)) == (0, 0, 128)
+    assert before.getpixel((240, 51)) == (0, 255, 0)
+    assert before.getpixel((108, 55)) == (255, 0, 255)
+    assert before.getpixel((480, 365)) == (255, 165, 0)
+    assert play.frame(8.12).getpixel((108, 55)) == (0, 255, 255)
+    assert play.result.getpixel((119, 390)) == (255, 255, 0)
+    assert play.result.getpixel((196, 254)) == (0, 0, 255)
+    assert before.tobytes() == play.frame(2.1).tobytes()
+    assert (
+        play.frame(2.1 + 1 / 60).crop((401, 310, 552, 480)).tobytes()
+        != before.crop((401, 310, 552, 480)).tobytes()
+    )
+    assert Playback(demo(), Theme()).frame(2.1).getpixel((108, 55)) != (255, 0, 255)
+
+
+def test_custom_layers_take_priority_over_open_stamps(tmp_path):
+    for key in ("stamp0", "stamp2", "room", "multi_crown_dfc", "rating_good"):
+        Image.new("RGB", (32, 32), "red").save(resource(tmp_path, key))
+    for key in ("player", "dancer0", "scene_png", "crown_dfc"):
+        Image.new("RGB", (32, 32), "blue").save(resource(tmp_path, key))
+    play = Playback(demo(), Theme.read({"theme_dir": str(tmp_path)}))
+    frame = play.frame(2.1)
+    assert all(
+        frame.getpixel(xy) == (0, 0, 255) for xy in ((108, 55), (480, 390), (366, 321))
+    )
+    assert play.board.reaction is None
+    assert play.result.getpixel((119, 390)) == (0, 0, 255)
+    assert play.result.getpixel((196, 254)) == (0, 0, 255)

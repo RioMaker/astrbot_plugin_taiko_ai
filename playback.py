@@ -19,7 +19,10 @@ from .festival import (
     RED,
     WHITE,
     Art,
+    dancer,
+    fireworks,
     flower,
+    lantern_stage,
     portrait,
     scenery,
     troupe,
@@ -243,15 +246,39 @@ def song_title(chart):
     return tile.crop(box), (round(x + w) - 439 + box[0], box[1])
 
 
+def judge_panel(layers):
+    if "judge_panel" not in layers or "judge_bar" not in layers:
+        return ui_tile("judges", (94, 87))
+    # The source sprite has a 24px border. Resize the middle regions only.
+    src = layers["judge_panel"].resize((64, 64))
+    w, h = (round(v * 2) for v in PLAY["JudgeCounter"][2:])
+    canvas = Image.new("RGBA", (w, h))
+    src_edges = (0, 24, 40, 64)
+    for col in range(3):
+        a, b = src_edges[col : col + 2]
+        x, right = (0, 24, w - 24, w)[col : col + 2]
+        for row in range(3):
+            c, d = src_edges[row : row + 2]
+            y, bottom = (0, 24, h - 24, h)[row : row + 2]
+            section = src.crop((a, c, b, d)).resize((right - x, bottom - y))
+            canvas.paste(section, (x, y))
+    bar = layers["judge_bar"].resize((68, 26), Image.Resampling.LANCZOS)
+    for j in range(5):
+        canvas.alpha_composite(bar, (6, 5 + j * 32))
+    return canvas.resize((w // 2, h // 2), Image.Resampling.LANCZOS)
+
+
 def base_frame(layers):
     im = Image.new("RGB", (W, H), INK)
     top, bottom = scenery()
     im.paste(top)
+    if "room" in layers and "scene" not in layers:
+        bottom = lantern_stage(layers["room"])
     im.paste(bottom, (0, 270))
     for key, y, h in (("header", 0, 138), ("scene", 270, 270)):
         if key in layers:
             paste(im, layers[key], W / 2, y + h / 2)
-    paste(im, ui_tile("judges", (94, 87)), *centre(PLAY["JudgeCounter"]))
+    paste(im, judge_panel(layers), *centre(PLAY["JudgeCounter"]))
     for j, (word, tint) in enumerate(
         zip(("良率", "良", "可", "不可", "连打数"), (GOLD, GOLD, WHITE, CYAN, GOLD))
     ):
@@ -275,13 +302,23 @@ def rate_tenths(stats):
 
 @lru_cache(maxsize=128)
 def rate_tile(tenths):
+    return draw_rate(tenths, {})
+
+
+def draw_rate(tenths, layers):
     """Right-align the smaller decimal and percent glyphs on the digits' baseline."""
     whole, fraction = divmod(tenths, 10)
     p = Art(48, 16, 4)
     baseline = 13 * p.s
     x = p.image.width - p.s
     for name, number, px in (("percent", fraction, 10), ("dot", whole, 12)):
-        glyph = ui_tile(f"rate_{name}", (36 if name == "percent" else 16, 50))
+        key = f"rate_{name}"
+        size = (36 if name == "percent" else 16, 50)
+        glyph = (
+            layers[key].resize(size, Image.Resampling.LANCZOS)
+            if key in layers
+            else ui_tile(key, size)
+        )
         x -= glyph.width
         p.image.alpha_composite(glyph, (x, baseline - 41))
         value, face = fitted(str(number), px * p.s)
@@ -334,8 +371,12 @@ class Playback(Timeline):
         self.panel = left_panel(take, look, self.layers)
         self.look = look
         self.hero = self.layers.get("player") or [
-            portrait(look["colors"], i) for i in range(8)
+            portrait(look["colors"], i, self.layers.get("stamp0")) for i in range(8)
         ]
+        # Bind each cache to this job. Mounted theme images must never leak
+        # across users and should be released with their video.
+        self.poses = {}
+        self.rates = {}
         self.sequence = ResultSequence.from_take(take)
         self.full_result = full_result
         self.result_seconds = (
@@ -403,6 +444,22 @@ class Playback(Timeline):
             self.sequence,
             self.full_result,
         )
+
+    def dancer_pose(self, kind, beat, step, offset):
+        poses = self.actors[kind]
+        if poses:
+            return poses[step % len(poses)]
+        stamp = self.layers.get(f"stamp{(2, 1, 12, 3, 9)[kind]}")
+        if stamp is None:
+            return troupe(kind, (math.floor(beat * 12) + offset * 3) % 24)
+        frame = (math.floor(beat * 24) + offset * 6) % 48
+        key = kind, frame
+        if key not in self.poses:
+            side = (224, 206, 192, 171, 171)[kind]
+            self.poses[key] = ImageOps.contain(
+                dancer(kind, frame / 2, stamp), (side, side), Image.Resampling.LANCZOS
+            )
+        return self.poses[key]
 
     @cached_property
     def result(self):
@@ -527,17 +584,14 @@ class Playback(Timeline):
         clear = soul >= self.take.clear_at
         if clear and "clear" in self.layers:
             paste(im, self.layers["clear"], W / 2, 405)
+        elif (fever or clear) and "room" in self.layers and "scene" not in self.layers:
+            fireworks(im, beat)
         d = ImageDraw.Draw(im)
         count = dancer_count(soul, self.take.clear_at)
         for kind in reversed(range(count)):
             x = (480, 294, 666, 112, 848)[kind]
             offset = (0, 1, 7, 4, 2)[kind]
-            poses = self.actors[kind]
-            sprite = (
-                poses[step % len(poses)]
-                if poses
-                else troupe(kind, (math.floor(beat * 12) + offset * 3) % 24)
-            )
+            sprite = self.dancer_pose(kind, beat, step, offset)
             jump = 0
             if self.entries.get(kind):
                 entries = self.entries[kind]
@@ -553,6 +607,36 @@ class Playback(Timeline):
                 star(d, x, y, 3 + 2 * math.sin(6 * t + j), IVORY if j % 2 else GOLD)
         if "footer" in self.layers:
             paste(im, self.layers["footer"], W / 2, 405)
+
+    def drummer(self, t, beat, step, k, fever, missed):
+        if "player" in self.layers:
+            return self.hero[step % len(self.hero)]
+        age = t - self.presses[k - 1] if k else math.inf
+        if "stamp0" not in self.layers:
+            pose = (
+                ((2 if k % 2 else 6) + int(age / 0.05)) % 8
+                if age < 0.10
+                else (0 if step < 4 else 4)
+            )
+            return self.hero[pose]
+        reaction = "stamp0"
+        if missed and "stamp5" in self.layers:
+            reaction = "stamp5"
+        elif fever and "stamp9" in self.layers:
+            reaction = "stamp9"
+        # Only a real input lowers the mallet. Its rebound takes six frames
+        # at 60 fps, then both hands keep time just above the drum.
+        if age < 0.1:
+            lift = 12 - round(age * 120)
+            phase = lift if k % 2 else 24 + lift
+        else:
+            phase = round(2 * math.sin(math.tau * beat)) % 48
+        key = reaction, phase
+        if key not in self.poses:
+            self.poses[key] = portrait(
+                self.look["colors"], phase / 6, self.layers[reaction]
+            )
+        return self.poses[key]
 
     def frame(self, t):
         # The caller, not chart.duration, switches to the results. A verified
@@ -570,19 +654,17 @@ class Playback(Timeline):
         self.lane(im, t, beat, t - self.fever[g - 1] if fever else None, hit, age)
         im.paste(self.panel, (0, TOP))
         k = bisect_right(self.presses, t)
-        pose = step
-        if "player" not in self.layers:
-            # Let only actual inputs bring the mallet down. In a rest the fox
-            # keeps time with both sticks raised, even at level zero.
-            age_played = t - self.presses[k - 1] if k else math.inf
-            pose = (
-                ((2 if k % 2 else 6) + int(age_played / 0.05)) % 8
-                if age_played < 0.10
-                else (0 if step < 4 else 4)
-            )
-        paste(im, self.hero[pose % len(self.hero)], 108, 68)
+        missed = hit and hit.verdict == "不可" and age < 0.32
+        paste(im, self.drummer(t, beat, step, k, fever, missed), 108, 68)
         self.score(im, t, i, stats, age)
-        paste(im, rate_tile(rate_tenths(stats)), 262, 15)
+        rate = rate_tenths(stats)
+        if rate not in self.rates:
+            self.rates[rate] = (
+                draw_rate(rate, self.layers)
+                if "rate_dot" in self.layers or "rate_percent" in self.layers
+                else rate_tile(rate)
+            )
+        paste(im, self.rates[rate], 262, 15)
         for j, value in enumerate(
             (stats.good, stats.ok, stats.miss, stats.rolls + stats.balloon_hits), 1
         ):
