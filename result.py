@@ -328,11 +328,11 @@ def bubble(seq, stats, layers):
 class ResultBoard:
     def __init__(self, take, look, layers, hero, sequence, full):
         self.seq = sequence
-        self.speed = 1 if full else sequence.message_at / 2.45
+        self.speed = sequence.speed(full)
         self.take = take
         self.layers = layers
         self.hero = hero
-        self.reaction = None
+        self.reaction = layers.get("actor_cheer" if sequence.clear else "actor_sad")
         if "player" not in layers and "stamp0" in layers:
             stamp = layers.get("rating_good" if sequence.clear else "rating_bad")
             if stamp is not None:
@@ -399,7 +399,8 @@ class ResultBoard:
             bounce = 13 * math.sin(math.pi * min(1, since / 0.42))
             paste(im, self.reaction, 119, 390 - bounce + 2 * math.sin(7 * since))
         else:
-            paste(im, self.hero[int(t * 8) % len(self.hero)], 119, 394)
+            dy = 3 * math.sin(t * 6) if "actor_idle" in self.layers else 0
+            paste(im, self.hero[int(t * 8) % len(self.hero)], 119, 394 + dy)
         if now >= seq.fade_end:
             x, y, _, h = RESULT["Bar"]
             meter(

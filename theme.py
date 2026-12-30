@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from . import tja_art
+from . import local_skin, tja_art
 from .chart import Problem
 from .single import PLAY, RESULT
 from .stage import W
@@ -79,6 +79,7 @@ PICTURES = {
 # All names are fixed. Neither chat, the dashboard nor TJA directives can
 # select a host path or request a download.
 FILES = {
+    **local_skin.FILES,
     **{
         key: "Art/" + value[0] + ".png" for key, value in {**STRIPS, **PICTURES}.items()
     },
@@ -123,6 +124,7 @@ class Theme:
                     not {"atlas", "badge", "target", "difficulty"}.intersection(
                         theme.paths
                     )
+                    and not any(key.startswith("icon") for key in theme.paths)
                     and (source / tja_art.FILES["tja_disc"]).is_file()
                 ):
                     theme.paths = cls._from_folder(source, tja=True).paths | theme.paths
@@ -154,7 +156,7 @@ class Theme:
                 path.resolve() != path
                 or not 0
                 < path.stat().st_size
-                <= (2 if key in ("don", "ka") else 16) << 20
+                <= (2 if path.suffix in (".ogg", ".wav") else 16) << 20
             ):
                 raise Problem(f"请检查主题素材 {name} 的大小与路径。")
             with path.open("rb") as stream:
@@ -192,10 +194,16 @@ class Theme:
             )
         if ("don" in paths) != ("ka" in paths):
             raise Problem("轻量主题的鼓声需同时提供 Audio/don.ogg 和 Audio/ka.ogg。")
+        if ("cue_don" in paths) != ("cue_ka" in paths):
+            raise Problem("本地主题鼓声需同时提供 Sounds/don.wav 和 ka.wav。")
+        if "cue_don" in paths:
+            paths.update(don=paths["cue_don"], ka=paths["cue_ka"])
         return cls(paths)
 
     @property
     def sound(self):
+        if "cue_don" in self.paths and self.paths.get("don") == self.paths["cue_don"]:
+            return "本地主题鼓声"
         if "don" in self.paths and self.paths["don"].suffix == ".wav":
             return "TJA 咚咔采样"
         return "主题鼓声" if "don" in self.paths else "合成鼓声"
@@ -284,6 +292,7 @@ class Theme:
                 raise Problem(
                     f"无法加载轻量主题的 {path.name}，请核对素材或清空主题目录设置。"
                 ) from exc
+        local_skin.load(self.paths, layers)
         if "tja_disc" in self.paths:
             tja_art.load(self.paths, layers)
         return layers

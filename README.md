@@ -54,6 +54,24 @@ python -m astrbot_plugin_taiko_ai song.tja --course Oni --audio song.ogg -o song
 python -m astrbot_plugin_taiko_ai --tja-assets astrbot_plugin_tja_generator --theme /path/to/OurTaikoPlay --level 14.5 --seed 411 --fps 60 --full-result -o tja-demo.mp4
 ```
 
+### 使用单张图标、角色动作和演奏语音
+
+从 0.15.0 起，轻量模式可以直接读取[本地主题](local_skin.py)里的 PNG 和 WAV。解压主题后，把「轻量主题素材目录」设为包含下列子目录的文件夹绝对路径。命令行用 `--theme` 指定同一文件夹。主题可以单独保存，更新插件时无需重新打包。
+
+| 主题内的相对路径 | 用途 |
+| --- | --- |
+| `Icons/001.png` 至 `012.png` | 鼓面、鼓边、连打、气球的表情。常规咚、咔使用 001 和 005 |
+| `Icons/017.png` 至 `031.png`、`033.png`、`034.png` | 三种皇冠、连打条、判定字、难度、假名、击中效果和魂标 |
+| `Actors/idle.png`、`don.png`、`ka.png`、`wink.png`、`jump.png`、`fever.png`、`miss.png`、`clear.png` | 演奏角色以 idle 为基础，随出手、节拍和判定切换动作 |
+| `Actors/roll1.png` 至 `roll8.png` | 连打时循环的八帧动作。各帧请使用同尺寸画布，保留相同的旋转中心 |
+| `Actors/friend0.png` 至 `friend4.png` | 中、左、右、最左、最右的伴舞。程序按节拍安排跳跃，优先使用已有的 `dancers/` 动作帧 |
+| `Actors/rest.png`、`cheer.png`、`sad.png`、`perfect.png` | 结算等待、通关、未通关动作及全良横幅 |
+| `Sounds/don.wav`、`ka.wav` | 鼓声需成对提供，每个文件最长 2 秒。密集连打会缩短采样尾音 |
+| `Sounds/balloon.wav`、`break.wav`、`combo50.wav`、`combo100.wav` 至 `combo1400.wav`、`full.wav` | 气球击破、断连、50 连击、每百连击和全连语音 |
+| `Sounds/meter.wav`、`row.wav`、`complete.wav`、`passed.wav`、`failed.wav` | 结算时的魂槽、数值和全连、通关、未通关提示 |
+
+WAV 需使用 44.1 kHz、16 位、单声道 PCM，鼓声以外的音效最长 3 秒。缺失动作回退到常态图，缺失的语音事件跳过。自动发现 TJA 素材时会保留本地音符，手动指定 TJA 目录则使用所选生成器的音符。主题由管理员在本机提供，插件安装包不含这些图片和声音。
+
 ### 加载自备主题
 
 从 0.10.0 起，主题可直接随插件安装。将自己制作或有权使用的文件放进插件的 `assets/ourtaiko/`，与插件一起打包即可，服务器上将 `theme_dir` 留空。需要独立保存主题时，也可以将 `theme_dir` 指向主题文件夹或 OurTaikoPlay 源码工程的绝对路径。该目录优先于随插件安装的主题，容器中可只读挂载。
@@ -183,7 +201,7 @@ python -m astrbot_plugin_taiko_ai --tja-assets astrbot_plugin_tja_generator --th
 
 ## 演奏音效
 
-轻量模式按 AI 实际出手时间加入鼓声，支持鼓面、鼓边、连打和气球。使用已加载的 TJA 或自备主题采样，缺少采样时使用合成鼓声。上传配乐或匹配原曲后按 TJA 偏移量[混音](media.py)，为密集鼓点预留音量余量。没有配乐时保留纯鼓声，结算页不添加背景音乐。「内置舞台」使用合成鼓声，「OurTaikoPlay 录制」使用游戏的[原版击打音效](renderer/CaptureSound.cs)。
+轻量模式按 AI 实际出手时间加入鼓声，支持鼓面、鼓边、连打和气球。使用已加载的 TJA 或自备主题采样，缺少采样时使用合成鼓声。上传配乐或匹配原曲后按 TJA 偏移量[混音](media.py)，为密集鼓点预留音量余量。没有配乐时保留鼓声和已配置的主题音效，结算页不添加背景音乐。「内置舞台」使用合成鼓声，「OurTaikoPlay 录制」使用游戏的[原版击打音效](renderer/CaptureSound.cs)。
 
 ## 演奏参数
 

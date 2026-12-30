@@ -58,6 +58,8 @@ def stamp(
         )
     if theme:
         line = "画面 OurTaikoPlay · 太鼓 AI"
+        if "actor_idle" in theme.paths:
+            line = "本地主题 · 太鼓 AI 演奏"
         if "tja_disc" in theme.paths:
             line = "OurTaikoPlay · TJA · 太鼓 AI"
     lines = [line]
@@ -83,7 +85,9 @@ def stamp(
         lines.append(
             f"UI: OurTaikoPlay (OurTaiko) {SCENE['revision'][:8]} · GPL-3.0 · {theme.sound}"
         )
-        if "stamp0" in theme.paths and "player" not in theme.paths:
+        if "actor_idle" in theme.paths or "icon1" in theme.paths:
+            lines.append("本地主题素材")
+        elif "stamp0" in theme.paths and "player" not in theme.paths:
             lines.append("OurTaikoPlay · Multi / Rating · GPL-3.0")
         elif theme.paths and "tja_disc" not in theme.paths:
             lines.append("主题素材 OurTaikoPlay / YataiDON")

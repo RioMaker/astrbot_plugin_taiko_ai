@@ -276,6 +276,8 @@ class Studio:
                 engine = "OurTaikoPlay 原版音效" if player else self.renderer
                 if theme:
                     engine += f" · {theme.sound}"
+                    if not audio and any(key.startswith("cue_") for key in theme.paths):
+                        mode = "无配乐"
                 job.phase = f"{chart.title} · {engine} · {mode} · 正在生成视频"
                 await asyncio.to_thread(
                     render,

@@ -23,7 +23,7 @@ from .library import MAX_AUDIO, audio_format
 from .ourtaiko import HEIGHT, WIDTH, capture
 from .performance import Take
 from .playback import Playback
-from .single import COMPACT_SECONDS
+from .single import COMPACT_SECONDS, ResultSequence, ending_at
 from .stage import H, Stage, W
 from .theme import Theme
 
@@ -132,13 +132,13 @@ def decode_audio(source: Path, dest: Path, duration, delay=0):
     return credit
 
 
-def tja_sample(path):
-    """The TJA generator ships peak-matched mono PCM with its natural tail."""
+def pcm_sample(path, seconds=2):
+    """Read a short mono PCM sample with its natural tail."""
     try:
         with wave.open(str(path), "rb") as wav:
             if (
                 wav.getparams()[:3] != (1, 2, RATE)
-                or not 0 < wav.getnframes() <= 2 * RATE
+                or not 0 < wav.getnframes() <= seconds * RATE
             ):
                 raise ValueError
             data = wav.readframes(wav.getnframes())
@@ -147,7 +147,7 @@ def tja_sample(path):
             return np.frombuffer(data, "<i2").astype(np.float32) / 32768
     except (EOFError, OSError, ValueError, wave.Error) as exc:
         raise Problem(
-            f"TJA 鼓声 {path.name} 需为不超过 2 秒的 44.1 kHz 单声道 16 位 PCM。"
+            f"音效 {path.name} 需为不超过 {seconds} 秒的 44.1 kHz 单声道 16 位 PCM。"
         ) from exc
 
 
@@ -157,7 +157,7 @@ def theme_sounds(theme, folder):
     sounds = {}
     for blue, key in enumerate(("don", "ka")):
         if theme.paths[key].suffix == ".wav":
-            pcm = tja_sample(theme.paths[key])
+            pcm = pcm_sample(theme.paths[key])
             sounds[blue, False] = pcm * 0.28
             sounds[blue, True] = pcm * 0.38
             continue
@@ -170,16 +170,83 @@ def theme_sounds(theme, folder):
     return sounds
 
 
-def strikes_for(take, lead, samples):
+def strikes_for(take, lead, samples, *, soften_rolls=False):
     strikes = []
+    rolls = {}
+    if samples and soften_rolls:
+        # A long resonant sample struck over 40 times a second can drown
+        # out the backing track. Preserve the attacks and damp only their tails.
+        for large in (False, True):
+            attack = samples[False, large][: RATE // 10]
+            time = np.arange(len(attack), dtype=np.float32) / RATE
+            damped = attack * np.exp(-np.maximum(time - 0.006, 0) / 0.016)
+            rolls[large] = [damped * gain for gain in (0.95, 0.42, 0.67, 0.48)]
     for h in take.hits:
         if h.verdict == "不可":
             continue
         blue = h.note.kind in (2, 4)
         large = h.note.kind in (3, 4, 6, 9) or h.verdict == "击破"
-        sample = samples[blue, large] if samples else sound(blue, large)
+        if rolls and not h.note.tap:
+            sample = rolls[large][(h.count - 1) % 4]
+        else:
+            sample = samples[blue, large] if samples else sound(blue, large)
         strikes.append((round((lead + h.time) * RATE), sample))
     return strikes
+
+
+def theme_cues(take, paths, lead, result_start, result_seconds):
+    """Trigger feedback on the same hit and result clocks as Playback."""
+    sounds = {}
+    cues = []
+
+    def add(name, when, gain, *, finish=None):
+        path = paths.get("cue_" + name)
+        if not path:
+            return
+        if (name, gain) not in sounds:
+            sounds[name, gain] = pcm_sample(path, 3) * gain
+        sample = sounds[name, gain]
+        if finish is not None:
+            when = min(when, finish - len(sample) / RATE)
+        cues.append((round(when * RATE), sample))
+
+    seq = ResultSequence.from_take(take)
+    full = seq.clear and take.final.grade in ("全良", "全连")
+    ending = lead + ending_at(take, result_start - lead)
+    for i, hit in enumerate(take.hits, 1):
+        when = lead + hit.time
+        if hit.verdict == "击破":
+            add("balloon", when, 0.29)
+        elif hit.verdict == "不可" and take.states[i - 1].combo >= 10:
+            add("break", when, 0.36)
+        elif hit.note.tap:
+            combo = take.states[i].combo
+            # Give the final announcement priority over a simultaneous milestone.
+            milestone = combo == 50 or combo > 0 and combo % 100 == 0
+            if milestone and (
+                not full or "cue_full" not in paths or when + 1.1 < ending
+            ):
+                add(f"combo{combo}", when, 0.48)
+    if full and ending < result_start:
+        add("full", ending, 0.40)
+
+    speed = seq.speed(full=result_seconds != COMPACT_SECONDS)
+    for i in range(1, seq.cells + 1, max(1, math.ceil(speed))):
+        add("meter", result_start + (seq.gauge_at + seq.cell_time * i) / speed, 0.17)
+    for i in range(5):
+        add("row", result_start + seq.row_at(i) / speed, 0.32)
+    add("don", result_start + seq.score_at / speed, 0.32)
+    if seq.rank:
+        add("row", result_start + seq.rank_at / speed, 0.39)
+    if seq.clear:
+        add("row", result_start + seq.crown_at / speed, 0.43)
+    add(
+        "complete" if full else "passed" if seq.clear else "failed",
+        result_start + seq.message_at / speed,
+        0.46,
+        finish=result_start + result_seconds - 0.05,
+    )
+    return cues
 
 
 def mix(
@@ -217,7 +284,22 @@ def mix(
             total = max(total, music_end + result_seconds * RATE)
             if total > MAX_DURATION * RATE:
                 raise Problem("原曲与谱面合成后超出视频时长限制。")
-    strikes = [] if native else strikes_for(take, lead, theme_sounds(theme, folder))
+    strikes = []
+    if not native:
+        paths = theme.paths if theme else {}
+        strikes = strikes_for(
+            take,
+            lead,
+            theme_sounds(theme, folder),
+            soften_rolls="cue_don" in paths and paths["cue_don"] == paths.get("don"),
+        )
+        if any(key.startswith("cue_") for key in paths):
+            strikes.extend(
+                theme_cues(
+                    take, paths, lead, total / RATE - result_seconds, result_seconds
+                )
+            )
+            strikes.sort(key=lambda event: event[0])
     stop = round((lead + take.chart.duration + 1) * RATE)
     with path.open("a+b") as file:
         file.truncate(total * 4)

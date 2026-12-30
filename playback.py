@@ -9,7 +9,7 @@ from io import BytesIO
 
 from PIL import Image, ImageDraw, ImageOps
 
-from . import tja_art
+from . import local_skin, tja_art
 from .appearance import normalize
 from .chart import COURSES
 from .festival import (
@@ -41,6 +41,7 @@ from .single import (
     arc_position,
     centre,
     curve,
+    ending_at,
     score_rank,
 )
 from .stage import H, Timeline, W, circle, fitted, label, paste, star
@@ -198,7 +199,8 @@ def left_panel(take, look, layers):
     idx = COURSES.index(chart.course)
     tone = ("#d02f29", "#76a134", "#1e8abd", "#ae2973", "#633fb2")[idx]
     tja_badge = tja_art.difficulty(p, layers, chart, 35, 59, 44)
-    if not tja_badge and "badge" not in layers:
+    course = layers.get(("course", idx))
+    if not tja_badge and not course and "badge" not in layers:
         p.oval(52, 60, 24, 23, IVORY, INK, 2.8)
         p.oval(52, 60, 21, 20, tone, INK, 1)
         for sign in (-1, 1):
@@ -214,9 +216,9 @@ def left_panel(take, look, layers):
     if chart.side or chart.branch:
         p.text(104, 75, chart.side or chart.branch, 10, WHITE, 1, width=72)
     tile = p.finish()
-    if not tja_badge and "badge" in layers:
+    if not tja_badge and (course or "badge" in layers):
         x, y = centre(PLAY["Difficulty"])
-        paste(tile, layers["badge"][idx], x, y - TOP)
+        paste(tile, course or layers["badge"][idx], x, y - TOP)
     nameplate = plate(look, take.profile.level)
     tile.paste(nameplate, (0, 84), nameplate)
     return tile.convert("RGB")
@@ -402,9 +404,7 @@ class Playback(Timeline):
         self.result_seconds = (
             math.ceil(self.sequence.message_at + 2) if full_result else COMPACT_SECONDS
         )
-        self.last_event = max(
-            chart.notes[-1].end, self.times[-1] if self.times else chart.duration
-        )
+        self.misses = [h.time for h in take.hits if h.verdict == "不可"]
         self.flying = {k: self.layers.get(k) or token(k, k in BIG) for k in range(1, 5)}
         self.arcs = [(h.time, kind) for h in self.played if (kind := arc_kind(h))]
         self.arc_times = [t for t, _ in self.arcs]
@@ -539,7 +539,17 @@ class Playback(Timeline):
             if EDGE < x < W:
                 d.line((x, 145, x, 239), "#a89892", 2)
         if hit and age < 0.2 and hit.note.tap and hit.verdict != "不可":
-            paste(im, burst(hit.verdict == "可", min(7, int(age * 40))), X, Y)
+            if hit.verdict == "良" and "burst" in self.layers:
+                sprite(
+                    im,
+                    self.layers["burst"],
+                    X,
+                    Y,
+                    0.78 + age * 2,
+                    min(1, (0.2 - age) * 8),
+                )
+            else:
+                paste(im, burst(hit.verdict == "可", min(7, int(age * 40))), X, Y)
         expression = self.expression(t, beat)
         prev_x = math.inf
         for note in reversed(self.upcoming(t)):
@@ -601,6 +611,8 @@ class Playback(Timeline):
             if x + 20 <= prev_x:
                 if "moji" in self.layers:
                     paste(im, self.layers["moji"][word], x, 254)
+                elif ("word", word) in self.layers:
+                    paste(im, self.layers["word", word], x, 254)
                 else:
                     put(im, x, 254, MOJI[word], 15, WHITE, 2)
             prev_x = x
@@ -616,15 +628,26 @@ class Playback(Timeline):
         for kind in reversed(range(count)):
             x = (480, 294, 666, 112, 848)[kind]
             offset = (0, 1, 7, 4, 2)[kind]
-            sprite = self.dancer_pose(kind, beat, step, offset)
             jump = 0
             if self.entries.get(kind):
                 entries = self.entries[kind]
                 since = t - entries[bisect_right(entries, t) - 1]
                 if since < 0.35:
                     jump = round(37 * math.sin(math.pi * since / 0.35))
-            d.ellipse((x - 48, 493, x + 48, 503), "#481025")
-            paste(im, sprite, x, 508 - sprite.height / 2 - jump)
+            friend = self.layers.get(f"actor_friend{kind}")
+            floor = 508
+            if friend and not self.actors[kind]:
+                sprite, dx, lift = local_skin.dance(
+                    friend, kind, beat, fever, self.poses
+                )
+                x += dx
+                jump = max(jump, lift)
+                floor = 499
+            else:
+                sprite = self.dancer_pose(kind, beat, step, offset)
+            radius = 48 - jump // 3
+            d.ellipse((x - radius, 493, x + radius, 503), "#481025")
+            paste(im, sprite, x, floor - sprite.height / 2 - jump)
         if fever or clear:
             for j in range(18):
                 x = 25 + int((j * 217 + t * 20) % 900)
@@ -679,8 +702,22 @@ class Playback(Timeline):
         self.lane(im, t, beat, t - self.fever[g - 1] if fever else None, hit, age)
         im.paste(self.panel, (0, TOP))
         k = bisect_right(self.presses, t)
-        missed = hit and hit.verdict == "不可" and age < 0.32
-        paste(im, self.drummer(t, beat, step, k, fever, missed), 108, 68)
+        last_miss = bisect_right(self.misses, t)
+        missed = last_miss > 0 and t - self.misses[last_miss - 1] < 0.32
+        if "actor_idle" in self.layers:
+            actor = local_skin.performer(
+                self.layers,
+                hit,
+                age,
+                beat,
+                fever,
+                missed,
+                t >= ending_at(self.take, self.end) and self.sequence.clear,
+            )
+            hop = 8 * abs(math.sin(math.pi * beat))
+            paste(im, actor, 108, 71 - hop)
+        else:
+            paste(im, self.drummer(t, beat, step, k, fever, missed), 108, 68)
         self.score(im, t, i, stats, age)
         rate = rate_tenths(stats)
         if rate not in self.rates:
@@ -722,7 +759,7 @@ class Playback(Timeline):
 
     def ending(self, im, t):
         # Do not cover an active note or announce a clear before the music tail.
-        start = max(self.end - 1.45, self.last_event + 0.15)
+        start = ending_at(self.take, self.end)
         if t < start or self.end <= start:
             return
         frame = (t - start) / (self.end - start) * 87
@@ -733,6 +770,19 @@ class Playback(Timeline):
         if not self.sequence.clear:
             word = "演奏结束" if not stats.total else "未通关"
         x, y = centre(PLAY["LaneClip"])
+        if (
+            stats.grade == "全良"
+            and self.sequence.clear
+            and "actor_perfect" in self.layers
+        ):
+            sprite(
+                im,
+                self.layers["actor_perfect"],
+                x,
+                y - curve("hop", frame) / 2,
+                alpha=curve("hop", frame, 2),
+            )
+            word = ""
         for i, char in enumerate(word):
             f = frame - 3 * i
             if f < 0:

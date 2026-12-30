@@ -41,6 +41,12 @@ def score_rank(points, threshold):
     return sum(points * 100 >= threshold * p for p in SCENE["ranks"])
 
 
+def ending_at(take, end):
+    """The final voice and banner share one chart timestamp, after all hits."""
+    last = take.hits[-1].time if take.hits else take.chart.duration
+    return max(end - 1.45, max(take.chart.notes[-1].end, last) + 0.15)
+
+
 def arc_kind(hit):
     """PlayerLane.SpawnArc treats completed balloons and big rolls as big don."""
     if hit.verdict == "不可" or hit.note.kind == 9:
@@ -103,6 +109,9 @@ class ResultSequence:
             self.cells,
             max(0, math.floor((now - self.gauge_at) / self.cell_time + 1e-9)),
         )
+
+    def speed(self, full):
+        return 1 if full else self.message_at / 2.45
 
     def row_at(self, i):
         return (
