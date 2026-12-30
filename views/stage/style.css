@@ -6,6 +6,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,"Pi
 main{max-width:1140px;margin:auto;padding:24px}
 header,.line,.row,.tabs,.song{display:flex;align-items:center;justify-content:space-between;gap:10px}
 header{margin-bottom:20px}
+header button{flex-shrink:0}
+#meta{line-height:1.6;text-wrap:balance}
 h1,h2,p{margin:0}
 h1{font-size:26px;letter-spacing:-.03em;font-weight:850}
 h2{font-size:21px}

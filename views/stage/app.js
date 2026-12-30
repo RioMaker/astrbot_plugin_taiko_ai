@@ -588,7 +588,11 @@ try {
   sound = defaults.sound;
   const classic = defaults.renderer === "内置舞台";
   const size = light || classic ? "960 × 540" : "1280 × 720";
-  $("meta").textContent = [defaults.renderer, size, defaults.fps + " FPS"].join("   /   ");
+  const details = [defaults.renderer, defaults.theme_name, size, defaults.fps + " FPS"];
+  if (light && typeof defaults.full_result === "boolean") {
+    details.push(defaults.full_result ? "原速结算" : "4 秒结算");
+  }
+  $("meta").textContent = details.filter(Boolean).join("   /   ");
   ready = !defaults.renderer_error;
   $("panels").hidden = classic;
   if (light) {

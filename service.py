@@ -146,8 +146,12 @@ class Studio:
 
     async def theme(self):
         if self.renderer == LIGHT:
-            return await asyncio.to_thread(Theme.read, self.config)
+            return await asyncio.to_thread(Theme.read, self.config, data_dir=self.root)
         return None
+
+    @property
+    def full_result(self):
+        return self.renderer == LIGHT and bool(self.config.get("full_result", False))
 
     def fps(self):
         fps = str(self.config.get("fps", 30))
@@ -292,7 +296,7 @@ class Studio:
                     appearance=appearance,
                     credit=credit,
                     matched=matched,
-                    full_result=bool(theme and self.config.get("full_result", False)),
+                    full_result=self.full_result,
                 )
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")

@@ -111,11 +111,17 @@ class Theme:
     paths: dict[str, Path] = field(default_factory=dict)
 
     @classmethod
-    def read(cls, config):
+    def read(cls, config, *, data_dir=None):
         custom = str(config.get("theme_dir", "")).strip()
         tja = str(config.get("tja_assets_dir") or "").strip()
         try:
             base = Path(custom).expanduser() if custom else BUNDLED
+            # AstrBot replaces the plugin directory on ZIP updates. A local
+            # theme in the plugin's own data volume survives that replacement.
+            if not custom and data_dir is not None:
+                saved = Path(data_dir) / "Taiko-Local"
+                if saved.is_dir() and not saved.is_symlink():
+                    base = saved
             theme = cls._from_folder(base) if custom or base.is_dir() else cls()
             if tja == "auto":
                 source = TJA_PLUGIN / "assets"
@@ -199,6 +205,15 @@ class Theme:
         if "cue_don" in paths:
             paths.update(don=paths["cue_don"], ka=paths["cue_ka"])
         return cls(paths)
+
+    @property
+    def title(self):
+        """Describe the selected skin without exposing a host path to clients."""
+        if "tja_disc" in self.paths:
+            return "本地角色 · TJA 音符" if "actor_idle" in self.paths else "TJA 音符"
+        if "actor_idle" in self.paths and "icon1" in self.paths:
+            return "本地祭典"
+        return "自备主题" if self.paths else "内置祭典"
 
     @property
     def sound(self):

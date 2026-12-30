@@ -131,3 +131,47 @@ def test_local_rolls_keep_timing_without_long_overlapping_tails(tmp_path):
             assert len(sample) == media.RATE
         else:
             assert len(sample) <= media.RATE // 10 and 0 < sample[-1] < sample[0] * 0.01
+
+
+@pytest.mark.asyncio
+async def test_persistent_skin_survives_update_and_respects_overrides(
+    tmp_path, monkeypatch
+):
+    from ..service import Studio
+
+    bundled = tmp_path / "package" / "assets" / "ourtaiko"
+    public = tmp_path / "custom"
+    data = tmp_path / "plugin_data"
+    local = data / "Taiko-Local"
+    sibling = tmp_path / "generator"
+    make_art(sibling)
+    monkeypatch.setattr(theme, "TJA_PLUGIN", sibling)
+    monkeypatch.setattr(theme, "BUNDLED", bundled)
+    picture(bundled, "icon1", "purple")
+    picture(public, "icon1", "black")
+    picture(local, "actor_idle", "red")
+    picture(local, "icon1", "blue")
+    for name in ("don", "ka"):
+        cue(local, name)
+    config = {"theme_dir": "", "tja_assets_dir": "auto", "full_result": True}
+    studio = Studio(data, config)
+    try:
+        assert studio.full_result
+        selected = await studio.theme()
+        assert selected.title == "本地祭典" and selected.sound == "本地主题鼓声"
+        assert selected.paths["icon1"] == resource(local, "icon1")
+        assert "tja_disc" not in selected.paths
+        config["theme_dir"] = str(public)
+        assert (await studio.theme()).paths["icon1"] == resource(public, "icon1")
+        config["theme_dir"] = ""
+        config["tja_assets_dir"] = str(sibling)
+        assert (await studio.theme()).title == "本地角色 · TJA 音符"
+        config["tja_assets_dir"] = "auto"
+        local.rename(data / "backup")
+        assert (await studio.theme()).paths["icon1"] == resource(bundled, "icon1")
+        local.symlink_to(public, target_is_directory=True)
+        assert (await studio.theme()).paths["icon1"] == resource(bundled, "icon1")
+        config["renderer"] = "内置舞台"
+        assert await studio.theme() is None and not studio.full_result
+    finally:
+        await studio.close()

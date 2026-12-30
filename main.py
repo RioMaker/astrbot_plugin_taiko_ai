@@ -262,6 +262,7 @@ class TaikoAI(Star):
         cfg = self.studio.config
         warning = ""
         sound = "合成鼓声"
+        theme_name = ""
         fps = 30
         try:
             fps = self.studio.fps()
@@ -269,6 +270,7 @@ class TaikoAI(Star):
                 sound = "OurTaikoPlay 原版击打音效"
             elif theme := await self.studio.theme():
                 sound = theme.sound
+                theme_name = theme.title
         except Problem as exc:
             warning = str(exc)
         return json_response(
@@ -279,6 +281,8 @@ class TaikoAI(Star):
                 "fps": fps,
                 "renderer": self.studio.renderer,
                 "light": self.studio.renderer == LIGHT,
+                "theme_name": theme_name,
+                "full_result": self.studio.full_result,
                 "sound": sound,
                 "renderer_error": warning,
                 "appearance": self.studio.appearance,
