@@ -31,7 +31,15 @@ def audio_tags(data: bytes):
 
 
 def stamp(
-    folder, size, native, music="", matched=False, *, original_audio=True, online=False
+    folder,
+    size,
+    native,
+    music="",
+    matched=False,
+    *,
+    original_audio=True,
+    online=False,
+    theme=None,
 ):
     """Rasterize once. The encoder blends this small transparent layer on every frame."""
     width, height = size
@@ -46,6 +54,12 @@ def stamp(
             "画面与音效 OurTaikoPlay · 装扮 OurTaikoNet"
             if online
             else "画面与音效 OurTaikoPlay / YataiDON"
+        )
+    if theme:
+        line = (
+            "主题素材 OurTaikoPlay · 太鼓 AI"
+            if theme.paths
+            else "画面参考 OurTaikoPlay · 太鼓 AI"
         )
     lines = [line]
     fallback = "音乐  本地曲库" if matched else "音乐  用户上传"
@@ -66,6 +80,8 @@ def stamp(
         )
     path = folder / "credits.png"
     image.save(path)
+    if theme and theme.paths:
+        lines.append("主题素材 OurTaikoPlay / YataiDON · " + theme.sound)
     if native:
         lines.append("舞台来源 OurTaikoPlay · YataiDON (Yono / Yonokid) · PyTaikoGreen")
     return path, " | ".join(lines)

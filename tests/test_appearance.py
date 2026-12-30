@@ -137,24 +137,31 @@ def test_macos_uses_the_linked_game_cache(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_web_appearance_save_and_reload(tmp_path, monkeypatch):
+@pytest.mark.parametrize("native", [True, False])
+async def test_web_appearance_save_and_reload(tmp_path, monkeypatch, native):
     monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
     pytest.importorskip("astrbot")
     from astrbot.api.web import PluginRequest, bind_request_context
     from starlette.requests import Request
 
     from ..main import Context, StarTools, TaikoAI
+    from ..ourtaiko import CAPTURE, LIGHT
     from ..service import Studio
 
     manifests(tmp_path)
     monkeypatch.setattr(StarTools, "get_data_dir", lambda _: tmp_path)
-    monkeypatch.setattr(
-        "{}.main.player_path".format(__package__.rsplit(".", 1)[0]),
-        lambda *_: Path("/test/player"),
-    )
+    parts = {"plate": "ai:gold"}
+    if native:
+        monkeypatch.setattr(
+            "{}.main.player_path".format(__package__.rsplit(".", 1)[0]),
+            lambda *_: Path("/test/player"),
+        )
+    else:
+        (tmp_path / "appearance.json").write_text(json.dumps({"parts": parts}))
     host = SimpleNamespace(registered_web_apis=[])
     host.register_web_api = Context.register_web_api.__get__(host)
     config = {"appearance_cache": str(tmp_path), "appearance_cloud": False}
+    config["renderer"] = CAPTURE if native else LIGHT
     plugin = TaikoAI(host, config)
     _, handler, methods, _ = next(
         r for r in host.registered_web_apis if r[0].endswith("/appearance")
@@ -183,11 +190,12 @@ async def test_web_appearance_save_and_reload(tmp_path, monkeypatch):
             res = await handler()
         return res.status_code, json.loads(res.body)
 
-    look = normalize({"name": "小奏", "title": "测试", "parts": {"plate": "ai:gold"}})
+    look = normalize({"name": "小奏", "title": "测试", "parts": parts})
     try:
         status, data = await call("GET")
-        assert status == 200 and len(data["groups"]) == 7
-        assert await call("POST", look) == (200, {"appearance": look})
+        assert status == 200 and len(data["groups"]) == (7 if native else 0)
+        payload = look if native else {**look, "parts": {}}
+        assert await call("POST", payload) == (200, {"appearance": look})
         assert (await call("POST", {"cacheRoot": "invalid"}))[0] == 400
         assert (await call("GET"))[1]["appearance"] == look
         assert Studio(tmp_path, config).appearance == look

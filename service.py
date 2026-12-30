@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import sys
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -19,8 +20,10 @@ from .fitting import FittingRoom
 from .inputs import get_attachment, prepare
 from .library import Library
 from .media import render
-from .ourtaiko import player_path
+from .ourtaiko import CAPTURE, LIGHT, player_path, renderer_name
 from .performance import ASSETS, Profile, perform
+from .playback import preview
+from .theme import Theme
 
 RETENTION = 1800
 VIDEO_CACHE = 96 << 20
@@ -56,6 +59,7 @@ class Studio:
         self.appearance = current(self.root)
         self.dressing = DressingRoom(self.root, config)
         self.fitting = FittingRoom(self.folder)
+        self.preview_lock = asyncio.Lock()
         self.jobs = {}
         self.active = None
         self.reaper = None
@@ -126,13 +130,32 @@ class Studio:
     async def soundtrack(self, song, player, *, refresh=False):
         # Explicit music mounts are independent of the optional costume path.
         game_cache = None
-        if self.config.get("game_audio", True) and player:
+        if self.config.get("game_audio", True):
             game_cache = cache_root({}, player)
+            if not game_cache and sys.platform == "darwin":
+                game_cache = Path.home() / "Applications/OurTaikoPlay.app/cache/fanmade"
         audio = await self.library.soundtrack(song, game_cache, refresh=refresh)
         source = ""
         if audio:
             source = "OurTaikoPlay 缓存" if audio.name == song.sha else "已连接曲库"
         return audio, source
+
+    @property
+    def renderer(self):
+        return renderer_name(self.config)
+
+    async def theme(self):
+        if self.renderer == LIGHT:
+            return await asyncio.to_thread(Theme.read, self.config)
+        return None
+
+    def fps(self):
+        fps = str(self.config.get("fps", 30))
+        if fps == "20" and self.renderer == CAPTURE:
+            raise Problem("原版录制请使用 30 或 60 帧。")
+        if fps not in ("20", "30", "60"):
+            raise Problem("请在配置中选择 20、30 或 60 帧。")
+        return int(fps)
 
     def start(self, owner, args, attachments=()):
         if self.active:
@@ -140,9 +163,7 @@ class Studio:
         self.start_cleanup()
         self.prune()
         profile = Profile.read({**self.config, **args})
-        fps = int(self.config.get("fps", 30))
-        if fps not in (30, 60):
-            raise Problem("请在配置中选择 30 或 60 帧。")
+        fps = self.fps()
         side = str(args.get("side", "auto"))
         if side not in ("auto", "P1", "P2"):
             raise Problem("轨道可选 auto、P1 或 P2。")
@@ -205,7 +226,8 @@ class Studio:
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
                 player = player_path(self.config, self.root)
-                appearance = None
+                theme = await self.theme()
+                appearance = look if theme else None
                 if player:
                     await self.fitting.close()
                     if look != normalize({}):
@@ -241,7 +263,9 @@ class Studio:
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
                 chart = await asyncio.to_thread(parse, data, course, route, side)
-                take = await asyncio.to_thread(perform, chart, profile)
+                take = await asyncio.to_thread(
+                    perform, chart, profile, arcade=bool(theme)
+                )
                 mode = (
                     f"原曲（{audio_source}）"
                     if matched
@@ -249,7 +273,9 @@ class Studio:
                     if audio
                     else "纯鼓声"
                 )
-                engine = "OurTaikoPlay 原版音效" if player else "内置舞台"
+                engine = "OurTaikoPlay 原版音效" if player else self.renderer
+                if theme:
+                    engine += f" · {theme.sound}"
                 job.phase = f"{chart.title} · {engine} · {mode} · 正在生成视频"
                 await asyncio.to_thread(
                     render,
@@ -260,6 +286,7 @@ class Studio:
                     job.update,
                     job.stop,
                     player=player,
+                    theme=theme,
                     appearance=appearance,
                     credit=credit,
                     matched=matched,
@@ -277,7 +304,8 @@ class Studio:
             LOG.exception("演奏生成失败")
             job.error = "演奏生成失败，请查看插件日志。"
         finally:
-            await self.trim_wardrobe()
+            if self.renderer == CAPTURE:
+                await self.trim_wardrobe()
             self.active = None
             job.created = time.time()
             if not job.report:
@@ -290,12 +318,19 @@ class Studio:
         except OSError:
             LOG.warning("装扮缓存清理失败", exc_info=True)
 
-    async def preview_look(self, player, look):
+    async def preview_look(self, player, look, level=8):
         if self.active:
-            raise Problem("演奏正在录制，请稍后再试穿。")
+            raise Problem("正在生成视频，请稍后再预览。")
+        if not player:
+            if self.renderer != LIGHT:
+                raise Problem("内置舞台不支持装扮预览。")
+            async with self.preview_lock:
+                if self.active:
+                    raise Problem("正在生成视频，请稍后再预览。")
+                return await asyncio.to_thread(preview, look, await self.theme(), level)
         costume = await self.dressing.resolve(player, look, preview=True)
         if self.active:
-            raise Problem("演奏正在录制，请稍后再试穿。")
+            raise Problem("正在生成视频，请稍后再预览。")
         try:
             return await self.fitting.still(player, costume)
         finally:

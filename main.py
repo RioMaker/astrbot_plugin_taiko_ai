@@ -17,7 +17,7 @@ from .appearance import normalize
 from .chart import Problem
 from .inputs import LIMITS, command, split_command, suffix, validate
 from .library import save
-from .ourtaiko import player_path
+from .ourtaiko import LIGHT, player_path
 from .performance import Profile
 from .service import UPLOAD_CACHE, Studio
 from .songbook import AXES, SongBook, is_number
@@ -100,11 +100,11 @@ class TaikoAI(Star):
             f"/{NAME}/appearance",
             self.appearance,
             ["GET", "POST"],
-            "读取或保存小咚装扮",
+            "读取或保存演奏装扮",
         )
         for action, method, description in (
             ("defaults", "GET", "读取默认演奏参数"),
-            ("appearance_preview", "POST", "预览当前小咚装扮"),
+            ("appearance_preview", "POST", "预览演奏主题与装扮"),
             ("search", "GET", "查询 OurTaiko 曲库"),
             ("accompaniment", "GET", "核对选中曲目的原曲"),
             ("upload", "POST", "临时上传谱面或配乐"),
@@ -256,15 +256,23 @@ class TaikoAI(Star):
     async def defaults(self):
         cfg = self.studio.config
         warning = ""
+        sound = "合成鼓声"
+        fps = 30
         try:
-            player_path(cfg, self.studio.root)
+            fps = self.studio.fps()
+            if player_path(cfg, self.studio.root):
+                sound = "OurTaikoPlay 原版击打音效"
+            elif theme := await self.studio.theme():
+                sound = theme.sound
         except Problem as exc:
             warning = str(exc)
         return json_response(
             {
                 **asdict(Profile.read(cfg)),
-                "fps": int(cfg.get("fps", 30)),
-                "renderer": cfg.get("renderer", "OurTaikoPlay"),
+                "fps": fps,
+                "renderer": self.studio.renderer,
+                "light": self.studio.renderer == LIGHT,
+                "sound": sound,
                 "renderer_error": warning,
                 "appearance": self.studio.appearance,
             }
@@ -274,16 +282,27 @@ class TaikoAI(Star):
     async def appearance(self):
         studio = self.studio
         player = player_path(studio.config, studio.root)
-        if not player:
-            raise Problem("小咚装扮仅适用于 OurTaikoPlay。")
+        if not player and studio.renderer != LIGHT:
+            raise Problem("内置舞台不支持装扮。")
         if request.method == "POST":
             look = normalize(await request.json())
-            await studio.dressing.resolve(player, look)
+            if player:
+                await studio.dressing.resolve(player, look)
             async with self.appearance_lock:
+                if not player:
+                    # The 2D editor shares the palette but must never clear or
+                    # change a previously equipped native outfit.
+                    look["parts"] = studio.appearance["parts"]
                 data = json.dumps(look, ensure_ascii=False).encode("utf-8")
                 await asyncio.to_thread(save, studio.root / "appearance.json", data)
                 studio.appearance = look
             result = {"appearance": look}
+        elif not player:
+            result = {
+                "appearance": studio.appearance,
+                "groups": [],
+                "hint": "轻量主题使用二维角色，名称、称号和配色会同步到视频。原版装扮保留在录制模式中。",
+            }
         else:
             wardrobe = await studio.dressing.list(
                 player, request.query.get("refresh") == "1"
@@ -295,8 +314,13 @@ class TaikoAI(Star):
     async def appearance_preview(self):
         studio = self.studio
         player = player_path(studio.config, studio.root)
-        look = normalize(await request.json())
-        png = await studio.preview_look(player, look)
+        body = await request.json()
+        if not player and isinstance(body, dict) and "appearance" in body:
+            look = normalize(body["appearance"])
+            level = Profile.read(body).level
+            png = await studio.preview_look(player, look, level)
+        else:
+            png = await studio.preview_look(player, normalize(body))
         return json_response(
             {"data64": base64.b64encode(png).decode("ascii")},
             headers={"Cache-Control": "no-store"},

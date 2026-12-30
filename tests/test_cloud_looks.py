@@ -162,7 +162,7 @@ async def test_local_only_and_busy_studio(tmp_path, guest):
     studio = Studio(tmp_path, {"appearance_cloud": False})
     assert not (await studio.dressing.list(None, True)).files
     studio.active = object()
-    with pytest.raises(Problem, match="录制"):
+    with pytest.raises(Problem, match="生成视频"):
         await studio.preview_look(None, normalize({}))
     studio.active = None
     await studio.close()
@@ -196,7 +196,13 @@ async def test_native_preview_reuses_and_releases_player(tmp_path, monkeypatch):
 
     monkeypatch.setattr(fitting, "IDLE", 0.7)
     studio = Studio(tmp_path, {})
-    player = player_path({"ourtaiko_player": os.environ["OURTAIKO_PLAYER"]}, tmp_path)
+    player = player_path(
+        {
+            "renderer": "OurTaikoPlay 录制",
+            "ourtaiko_player": os.environ["OURTAIKO_PLAYER"],
+        },
+        tmp_path,
+    )
     try:
         first = await studio.preview_look(player, normalize({}))
         proc = studio.fitting.process

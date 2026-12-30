@@ -95,7 +95,7 @@
               </div>
               <div class="player">
                 <div class="row">
-                  <small>实时试穿</small>
+                  <small id="fitTitle">实时试穿</small>
                   <button type="button" id="refreshLook" title="重新读取装扮目录">重新读取</button>
                 </div>
                 <b id="playerName"></b>
@@ -117,12 +117,12 @@
               </div>
               <small id="lookHint"></small>
               <fieldset class="palette">
-                <legend>小咚配色</legend>
+                <legend id="colorTitle">小咚配色</legend>
                 <div id="palettes"></div>
                 <div class="swatches">
-                  <label><input type="color" id="drum" value="#68bfc0">鼓身</label>
-                  <label><input type="color" id="face" value="#f94728">脸</label>
-                  <label><input type="color" id="rim" value="#f9f0e1">鼓边</label>
+                  <label><input type="color" id="drum" value="#68bfc0"><span id="bodyColor">鼓身</span></label>
+                  <label><input type="color" id="face" value="#f94728"><span id="faceColor">脸</span></label>
+                  <label><input type="color" id="rim" value="#f9f0e1"><span id="edgeColor">鼓边</span></label>
                 </div>
               </fieldset>
               <div class="row lookActions">

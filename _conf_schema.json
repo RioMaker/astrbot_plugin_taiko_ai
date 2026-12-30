@@ -1,14 +1,15 @@
 {
   "admin_only": {"description":"仅 AstrBot 管理员可用","type":"bool","default":true,"hint":"默认限制本插件的所有聊天指令（含帮助、查询、随机、演奏及旧别名）。关闭后普通用户也可调用。独立页面沿用 AstrBot 管理面板的访问控制。"},
-  "renderer": {"description":"演奏界面","type":"string","options":["OurTaikoPlay","内置舞台"],"default":"OurTaikoPlay","hint":"默认录制 OurTaikoPlay 原版单人场景，需要先配置专用录制程序。内置舞台仅在手动选择时启用。"},
-  "ourtaiko_player": {"description":"OurTaikoCapture 录制程序","type":"string","default":"","hint":"填写按 renderer/README.md 构建的 OurTaikoCapture 可执行文件或 .app 的绝对路径。留空时从插件数据目录下的 player 文件夹查找，macOS 也会查找 ~/Applications/OurTaikoCapture.app。"},
-  "appearance_cloud": {"description":"OurTaiko 云端装扮","type":"bool","default":true,"hint":"读取公开目录及解锁规则。试穿或演奏时由原版客户端只加载选中的可用部件，关闭后仅查看游玩版本机缓存。"},
+  "renderer": {"description":"演奏界面","type":"string","options":["OurTaikoPlay 轻量","内置舞台","OurTaikoPlay 录制"],"default":"OurTaikoPlay 轻量","hint":"轻量主题直接合成 MP4，无需游戏、显卡或桌面。旧版 OurTaikoPlay 设置自动按轻量处理。仅选择录制时才会调用 Unity。"},
+  "theme_dir": {"description":"轻量主题素材目录","type":"string","default":"","hint":"留空使用内置祭典画面与合成鼓声。可指定有权使用的 OurTaikoPlay 工程或 Assets/OurTaiko 绝对路径，只读加载舞台、音符、鼓面和击打音效。"},
+  "ourtaiko_player": {"description":"OurTaikoCapture 录制程序","type":"string","default":"","hint":"仅录制模式需要。填写按 renderer/README.md 构建的 OurTaikoCapture 可执行文件或 .app 的绝对路径。留空时从插件数据目录下的 player 文件夹查找，macOS 也会查找 ~/Applications/OurTaikoCapture.app。"},
+  "appearance_cloud": {"description":"OurTaiko 云端装扮","type":"bool","default":true,"hint":"仅录制模式读取公开目录及解锁规则。试穿或演奏时由原版客户端只加载选中的可用部件，关闭后仅查看游玩版本机缓存。"},
   "appearance_cache": {"description":"OurTaikoPlay 装扮缓存","type":"string","default":"","hint":"选填本机游戏 cache/fanmade 目录绝对路径。macOS 共享版可自动定位。插件只读取可用装扮与称号，不会登录或写入游戏。"},
   "level": {"description":"默认 AI 段位","type":"float","default":8.0,"hint":"0 全不可，15.5 全良，每档 0.1。"},
   "roll": {"description":"黄条秒速","type":"float","default":25.0,"hint":"每秒 0 至 60 击，0 关闭。"},
   "balloon": {"description":"气球秒速","type":"float","default":30.0,"hint":"每秒 0 至 60 击，击破后自动停手。"},
   "seed": {"description":"演奏随机种子","type":"int","default":411,"hint":"使用同一种子比较不同段位。"},
-  "game_audio": {"description":"自动匹配 OurTaikoPlay 原曲缓存","type":"bool","default":true,"hint":"按所选云端曲目的大小和 SHA-256 校验已缓存的原曲。macOS 共享录制版可自动定位游玩版缓存。上传的配乐优先。"},
+  "game_audio": {"description":"自动匹配 OurTaikoPlay 原曲缓存","type":"bool","default":true,"hint":"按所选云端曲目的大小和 SHA-256 校验已缓存的原曲。macOS 可自动定位游玩版缓存。上传的配乐优先。"},
   "audio_dir": {"description":"已授权的配乐库","type":"string","default":"","hint":"填写已挂载的云盘曲库、ESE 或 OurTaikoPlay 的 cache/fanmade 绝对路径。选曲后按云端曲目校验。留空时使用插件数据目录下的 audio。"},
-  "fps": {"description":"视频帧率","type":"string","options":["30","60"],"default":"30","hint":"60 帧更流畅，渲染耗时也更长。"}
+  "fps": {"description":"视频帧率","type":"string","options":["20","30","60"],"default":"30","hint":"配置较低的服务器可选 20 帧，常用 30 帧。60 帧更流畅，耗时更长。原版录制仅支持 30 和 60 帧。"}
 }

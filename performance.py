@@ -167,6 +167,48 @@ class Hit:
     count: int = 0
 
 
+@dataclass(frozen=True)
+class ArcadeScoring:
+    """Local estimate of Shinuchi points and the normal gauge on one fixed route."""
+
+    good: int
+    clear_at: float
+    gauge: dict[str, float]
+
+    @classmethod
+    def for_chart(cls, chart, taps):
+        rate = {"Easy": 6, "Normal": 7.5, "Hard": 10}.get(chart.course, 15)
+
+        def reserve(micros):
+            return math.ceil(9 * math.floor(rate * micros / 1_000_000) / 8)
+
+        rolls = balloons = 0
+        for note in chart.notes:
+            if note.tap:
+                continue
+            length = math.floor((note.end - note.time) * 1_000_000 + 1e-5)
+            if note.balloon:
+                balloons += min(note.target, reserve(length))
+            else:
+                rolls += length
+        base = 1_000_000 - 100 * (reserve(rolls) + balloons)
+        good = max(10, 10 * math.ceil(base / (10 * taps))) if taps else 1_000_000
+        level = int(chart.stars)
+        threshold = (
+            {"Easy": 0.6, "Normal": 0.7, "Hard": 0.7}.get(chart.course, 0.8)
+            if level
+            else 0.8
+        )
+        fraction = 0.707 if level < 8 else 0.70 if level == 8 else 0.75
+        delta = 1 / (max(1, taps) * fraction)
+        damage = 0.625 if level < 9 else 2
+        changes = {
+            key: math.trunc(delta * amount * 1e6) / 1e6
+            for key, amount in (("良", 1), ("可", 0.5), ("不可", -damage))
+        }
+        return cls(good, threshold, changes)
+
+
 @dataclass
 class Stats:
     good: int = 0
@@ -200,24 +242,32 @@ class Stats:
         clear = self.soul >= 0.8 if self.cleared is None else self.cleared
         return "通关" if clear else "未通关"
 
-    def update(self, hit, taps):
+    def update(self, hit, taps, rules=None):
         if hit.note.tap:
             self.good += hit.verdict == "良"
             self.ok += hit.verdict == "可"
             self.miss += hit.verdict == "不可"
             self.combo = self.combo + 1 if hit.verdict != "不可" else 0
             self.best = max(self.best, self.combo)
-            self.soul = max(
-                0, min(1, (self.good + 0.5 * self.ok - self.miss) * 1.25 / taps)
-            )
+            if rules:
+                self.soul = max(
+                    0, min(1, round(self.soul + rules.gauge[hit.verdict], 7))
+                )
+                self.cleared = self.soul >= rules.clear_at
+            else:
+                self.soul = max(
+                    0, min(1, (self.good + 0.5 * self.ok - self.miss) * 1.25 / taps)
+                )
         elif hit.note.balloon:
             self.balloon_hits += 1
             self.popped += hit.verdict == "击破"
         else:
             self.rolls += 1
-        self.points = round(
-            1_000_000 * (self.good + 0.5 * self.ok) / max(1, taps)
-        ) + 100 * (self.rolls + self.balloon_hits)
+        if rules:
+            regular = self.good * rules.good + self.ok * (rules.good // 20 * 10)
+        else:
+            regular = round(1_000_000 * (self.good + 0.5 * self.ok) / max(1, taps))
+        self.points = regular + 100 * (self.rolls + self.balloon_hits)
 
 
 @dataclass
@@ -229,6 +279,7 @@ class Take:
     balloons: int
     comment: str
     game_score: Stats | None = None
+    clear_at: float = 0.8
 
     @property
     def final(self):
@@ -244,7 +295,7 @@ class Take:
         )
 
 
-def perform(chart: Chart, profile: Profile) -> Take:
+def perform(chart: Chart, profile: Profile, *, arcade=False) -> Take:
     hits = []
     red_times = []
     taps = balloons = 0
@@ -284,14 +335,23 @@ def perform(chart: Chart, profile: Profile) -> Take:
             if pop:
                 break
     hits.sort(key=lambda h: h.time)
+    rules = ArcadeScoring.for_chart(chart, taps) if arcade else None
     states = [Stats()]
     for hit in hits:
         step = replace(states[-1])
-        step.update(hit, taps)
+        step.update(hit, taps, rules)
         states.append(step)
     mistakes = (h.note.time for h in hits if h.verdict == "不可")
     comment = critique(profile, states[-1], balloons, mistakes)
-    return Take(chart, profile, hits, states, balloons, comment)
+    return Take(
+        chart,
+        profile,
+        hits,
+        states,
+        balloons,
+        comment,
+        clear_at=rules.clear_at if rules else 0.8,
+    )
 
 
 def critique(profile, s, balloons, mistakes):

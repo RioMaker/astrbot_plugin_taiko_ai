@@ -43,11 +43,10 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
     assert config["level"] == 8 and config["balloon"] == 30
 
     assert config["admin_only"] is True
-    assert config["renderer"] == "OurTaikoPlay"
+    assert config["renderer"] == "OurTaikoPlay 轻量"
     if player:
+        config["renderer"] = "OurTaikoPlay 录制"
         config["ourtaiko_player"] = player
-    else:
-        config["renderer"] = "内置舞台"
 
     class Host:
         register_web_api = Context.register_web_api
@@ -93,7 +92,9 @@ async def test_plugin_and_quoted_tja(tmp_path, monkeypatch, player):
         await scheduler._process_stages(event)
         assert len(replies) == 2
         assert "全良" in replies[-1] and "纯鼓声" in replies[-1], replies
-        assert ("OurTaikoPlay" if player else "内置舞台") in replies[-1]
+        assert ("OurTaikoPlay 原版音效" if player else "OurTaikoPlay 轻量") in replies[
+            -1
+        ]
         video = event.send.await_args.args[0].chain[0]
         assert isinstance(video, Comp.Video)
         assert Path(video.path).stat().st_size > 0 and file.exists()

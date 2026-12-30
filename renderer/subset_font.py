@@ -13,6 +13,8 @@ def build(source):
     chars = set(range(32, 256)) | set(range(0x3000, 0x3100))
     for filename in (
         "stage.py",
+        "playback.py",
+        "festival.py",
         "chart.py",
         "credits.py",
         "songbook.py",

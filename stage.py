@@ -458,13 +458,11 @@ def px_per_second(speed):
     return max(155, min(2600, abs(speed) * 0.5))
 
 
-class Stage:
+class Timeline:
+    """Sorted indexes shared by both direct renderers."""
+
     def __init__(self, take: Take):
         self.take = take
-        self.scene = landscape()
-        self.result = summary(self.scene, take)
-        self.play = self.scene.copy()
-        banner(self.play, take)
         self.times = [h.time for h in take.hits]
         self.done = {
             id(h.note): h.time
@@ -478,6 +476,24 @@ class Stage:
         self.long = [n for n in take.chart.notes if not n.tap]
         self.starts = [n.time for n in self.long]
         self.end = take.chart.duration + 0.65
+
+    def upcoming(self, t):
+        c = self.take.chart
+        a = bisect_left(self.notes, t - 0.7)
+        visible = c.notes[a : min(a + 192, bisect_right(self.notes, t + 5))]
+        p = bisect_left(self.starts, t - 0.7)
+        if p and self.long[p - 1].end >= t:
+            visible = [self.long[p - 1], *visible]
+        return visible
+
+
+class Stage(Timeline):
+    def __init__(self, take: Take):
+        super().__init__(take)
+        self.scene = landscape()
+        self.result = summary(self.scene, take)
+        self.play = self.scene.copy()
+        banner(self.play, take)
 
     def frame(self, t):
         if t >= self.end:
@@ -520,11 +536,7 @@ class Stage:
                 else "#bb675b",
             )
         # Include a sustained roll even if its head has passed off screen.
-        a = bisect_left(self.notes, t - 0.7)
-        visible = c.notes[a : min(a + 192, bisect_right(self.notes, t + 5))]
-        p = bisect_left(self.starts, t - 0.7)
-        if p and self.long[p - 1].end >= t:
-            visible = [self.long[p - 1], *visible]
+        visible = self.upcoming(t)
         for n in reversed(visible):
             if self.done.get(id(n), math.inf) <= t or not n.tap and n.end < t:
                 continue

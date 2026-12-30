@@ -19,6 +19,16 @@ from .chart import Problem
 from .performance import Stats, Take, critique
 
 WIDTH, HEIGHT = 1280, 720
+LIGHT = "OurTaikoPlay 轻量"
+CAPTURE = "OurTaikoPlay 录制"
+CLASSIC = "内置舞台"
+
+
+def renderer_name(config):
+    # 0.8 saved "OurTaikoPlay" even when the admin never chose a renderer.
+    # Only an explicit opt-in to the new capture option can launch Unity.
+    value = config.get("renderer")
+    return value if value in (CAPTURE, CLASSIC) else LIGHT
 
 
 def request(take: Take, lead: float, fps: int, frames: int) -> dict:
@@ -51,7 +61,7 @@ def request(take: Take, lead: float, fps: int, frames: int) -> dict:
 
 def player_path(config, root: Path) -> Path | None:
     """Only the bot owner's configuration can select an executable."""
-    if config.get("renderer") == "内置舞台":
+    if renderer_name(config) != CAPTURE:
         return None
     custom = str(config.get("ourtaiko_player", "")).strip()
     suffix = ".app" if sys.platform == "darwin" else ".exe" if os.name == "nt" else ""

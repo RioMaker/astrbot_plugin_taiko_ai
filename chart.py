@@ -113,6 +113,8 @@ class Chart:
     side: str = ""
     simplified: bool = False
     replay: str = field(default="", repr=False)
+    tempo: list[tuple[float, float]] = field(default_factory=list)
+    fever: list[tuple[float, bool]] = field(default_factory=list)
 
     @property
     def label(self):
@@ -290,6 +292,7 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
                 raw = args[0] if args else ""
                 if command == "#BPMCHANGE":
                     bpm = number(raw, "BPM", 0.01, 100000)
+                    chart.tempo.append((time, bpm))
                     replay.append(f"#BPMCHANGE {bpm}")
                 elif command == "#MEASURE":
                     a, _, b = raw.partition("/")
@@ -314,6 +317,7 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
                         chart.simplified = True
                 elif command in ("#GOGOSTART", "#GOGOEND"):
                     gogo = command == "#GOGOSTART"
+                    chart.fever.append((time, gogo))
                     replay.append(command)
                 elif command in ("#BARLINEON", "#BARLINEOFF"):
                     barline = command == "#BARLINEON"
@@ -394,6 +398,8 @@ def parse(data: bytes, course="auto", route="M", side="auto") -> Chart:
     )
     chart.notes.sort(key=lambda n: n.time)
     chart.bars.sort()
+    chart.tempo.sort(key=lambda event: event[0])
+    chart.fever.sort(key=lambda event: event[0])
     chart.duration = max(0, time, max(n.end for n in chart.notes))
     if sum(n.end - n.time for n in chart.notes) > MAX_SECONDS + 1:
         raise Problem("长音总时长超限。")

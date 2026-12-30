@@ -1,8 +1,8 @@
 name: astrbot_plugin_taiko_ai
 display_name: 太鼓 AI 演奏
 short_desc: 用 /ai 查歌、随机选谱，让可调段位的 AI 演奏并生成带成绩的 MP4。
-desc: 按曲名、曲号查阅 OurTaiko 五维雷达图与原站详情，随机选曲或导入 TJA 与配乐。选曲后按云端音频信息匹配游戏缓存和已连接曲库，保留原曲尾音。支持 OurTaikoPlay 原版单人演奏与动态结算，使用原版击打音效，支持云端装扮按需加载和小咚试穿预览。使用 TaikoLab 段位模型，独立调节黄条和气球秒速，输出演奏视频及成绩评价。
-version: "0.8.0"
+desc: 按曲名、曲号查阅 OurTaiko 五维雷达图与原站详情，随机选曲或导入 TJA 与配乐。选曲后按云端音频信息匹配游戏缓存和已连接曲库，保留原曲尾音。默认使用 OurTaikoPlay 轻量主题离线合成演奏与动态结算，无需启动游戏。可选接入本机主题素材或原版录制程序。使用 TaikoLab 段位模型，独立调节黄条和气球秒速，输出演奏视频及成绩评价。
+version: "0.9.0"
 author: Rio
 repo: ""
 astrbot_version: ">=4.29.4,<5"

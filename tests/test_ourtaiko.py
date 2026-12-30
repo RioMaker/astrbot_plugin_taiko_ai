@@ -104,7 +104,7 @@ def test_score_replaces_prediction():
 @pytest.mark.asyncio
 async def test_no_fallback_or_path_override(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
-    st = Studio(tmp_path, {})
+    st = Studio(tmp_path, {"renderer": "OurTaikoPlay 录制"})
     try:
         _, job = st.start(
             "test",
@@ -124,10 +124,19 @@ def test_player_mac_bundle(tmp_path):
     (app / "Info.plist").write_bytes(
         plistlib.dumps({"CFBundleExecutable": executable.name})
     )
-    assert player_path({"ourtaiko_player": str(app.parent)}, tmp_path) == executable
+    assert (
+        player_path(
+            {"renderer": "OurTaikoPlay 录制", "ourtaiko_player": str(app.parent)},
+            tmp_path,
+        )
+        == executable
+    )
     (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleExecutable": "../Other"}))
     with pytest.raises(Problem):
-        player_path({"ourtaiko_player": str(app.parent)}, tmp_path)
+        player_path(
+            {"renderer": "OurTaikoPlay 录制", "ourtaiko_player": str(app.parent)},
+            tmp_path,
+        )
 
 
 def test_stream_interrupted_or_cancelled():
@@ -173,7 +182,12 @@ s.close()
 """
     )
     player.chmod(0o700)
-    assert player_path({"ourtaiko_player": str(player)}, tmp_path) == player
+    assert (
+        player_path(
+            {"renderer": "OurTaikoPlay 录制", "ourtaiko_player": str(player)}, tmp_path
+        )
+        == player
+    )
     monkeypatch.setattr(media, "Stage", lambda _: pytest.fail("legacy stage selected"))
     take = take_for_test()
     out = tmp_path / "recording.mp4"
@@ -307,21 +321,27 @@ def test_mac_capture_discovery(tmp_path, monkeypatch):
     (app / "Info.plist").write_bytes(
         plistlib.dumps({"CFBundleExecutable": executable.name})
     )
-    assert player_path({}, root) == executable
+    assert player_path({"renderer": "OurTaikoPlay 录制"}, root) == executable
     assert player_path({"renderer": "内置舞台"}, root) is None
     (app / "Resources/Data").mkdir(parents=True)
     (app / "Resources/TaikoCapture.batch").touch()
     with pytest.raises(Problem, match="本机资源"):
-        player_path({}, root)
+        player_path({"renderer": "OurTaikoPlay 录制"}, root)
     (app / "Resources/Data/data.unity3d").touch()
-    assert player_path({}, root) == executable
+    assert player_path({"renderer": "OurTaikoPlay 录制"}, root) == executable
 
 
 @pytest.mark.skipif(
     not os.getenv("OURTAIKO_PLAYER"), reason="Local Unity player required"
 )
 def test_local_native_capture(tmp_path):
-    player = player_path({"ourtaiko_player": os.environ["OURTAIKO_PLAYER"]}, tmp_path)
+    player = player_path(
+        {
+            "renderer": "OurTaikoPlay 录制",
+            "ourtaiko_player": os.environ["OURTAIKO_PLAYER"],
+        },
+        tmp_path,
+    )
     take = perform(parse((ASSETS / "demo.tja").read_bytes()), Profile(9.5))
     out = tmp_path / "capture.mp4"
     length = media.render(take, out, fps=30, player=player)
@@ -366,7 +386,10 @@ def test_local_native_capture(tmp_path):
 def test_native_outfit_in_both_scenes(tmp_path):
     from ..appearance import for_player, normalize
 
-    cfg = {"ourtaiko_player": os.environ["OURTAIKO_PLAYER"]}
+    cfg = {
+        "renderer": "OurTaikoPlay 录制",
+        "ourtaiko_player": os.environ["OURTAIKO_PLAYER"],
+    }
     player = player_path(cfg, tmp_path)
     look = normalize(
         {
@@ -416,7 +439,13 @@ def test_native_strike_timing_and_mixing(
 ):
     from .test_video import make_wave
 
-    player = player_path({"ourtaiko_player": os.environ["OURTAIKO_PLAYER"]}, tmp_path)
+    player = player_path(
+        {
+            "renderer": "OurTaikoPlay 录制",
+            "ourtaiko_player": os.environ["OURTAIKO_PLAYER"],
+        },
+        tmp_path,
+    )
     monkeypatch.setattr(
         media, "sound", lambda *_: pytest.fail("synthetic hit in native mode")
     )

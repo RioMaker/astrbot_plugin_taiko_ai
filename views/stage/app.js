@@ -13,6 +13,7 @@ const palettes = {
 const colors = ["drum", "face", "rim"];
 const initialLook = {name: "", title: "TaikoLab", parts: {}, colors: palettes["1P"]};
 const parts = new Map(), filters = new Map();
+let light = false, sound = "合成鼓声";
 let lookReady = false, lookBusy = false, edited = false;
 let musicQuery = 0, musicState = "", musicTimer;
 function showMusic(state, title = "", info = "") {
@@ -73,7 +74,6 @@ function updateControls() {
   $("running").hidden = !running;
   $("demo").disabled = running;
   $("clear").hidden = !$("audio").files.length;
-  const sound = $("panels").hidden ? "鼓声" : "OurTaikoPlay 原版击打音效";
   $("sound").textContent = $("audio").files.length ? "本次配乐使用 " + $("audio").files[0].name :
     musicState === "found" ? `完整原曲与${sound}将按谱面时间混音。` :
     local || selected?.code === "示例" ? `未提供配乐时，仅保留${sound}。` :
@@ -206,7 +206,7 @@ async function preview() {
   } catch (e) { error(e); }
   finally { button.disabled = false; button.textContent = "播放视频"; }
 }
-// One native fitting at a time. Keep only the latest choice while it runs.
+// Keep only the latest preview request while the previous one runs.
 const fittings = new Map();
 let fitTimer, queuedFit, currentFit = "", wantedFit = "", catalogId = 0;
 
@@ -244,16 +244,17 @@ function scheduleFit(delay = 350) {
   cancelPendingFit();
   if (!canFit()) return;
   const look = readLook();
-  // Names and titles update in the DOM. Only the model needs a new PNG.
+  // The lightweight preview includes the actual nameplate and AI level.
   const pieces = Object.entries(look.parts).filter(([key]) => key !== "plate");
-  const key = JSON.stringify([catalogId, look.colors, pieces]);
+  const body = light ? { appearance: look, level: $("level").value || $("range").value } : look;
+  const key = JSON.stringify([catalogId, light ? body : [look.colors, pieces]]);
   wantedFit = key;
   if (fittings.has(key)) return showFit(fittings.get(key));
   const needsDownload = pieces.some(([part]) => parts.get(part)?.selectedOptions[0]?.dataset.state === "云端");
-  fitStatus(needsDownload ? "正在加载所选云端装扮…" : "正在试穿…");
+  fitStatus(light ? "正在绘制预览…" : needsDownload ? "正在加载所选云端装扮…" : "正在试穿…");
   if (currentFit === key) return;
   fitTimer = setTimeout(() => {
-    queuedFit = { key, look, pieces, catalogId };
+    queuedFit = { key, body, pieces, catalogId };
     renderFit();
   }, delay);
 }
@@ -263,12 +264,12 @@ async function renderFit() {
   currentFit = request.key;
   queuedFit = null;
   try {
-    const result = await withTimeout(bridge.apiPost("appearance_preview", request.look), "试穿超时，请重试。");
-    if (typeof result?.data64 !== "string" || !result.data64.startsWith("iVBORw0KGgo")) throw new Error("未收到试穿图，请重试。");
+    const result = await withTimeout(bridge.apiPost("appearance_preview", request.body), "预览超时，请重试。");
+    if (typeof result?.data64 !== "string" || !result.data64.startsWith("iVBORw0KGgo")) throw new Error("未收到预览图，请重试。");
     const image = new Image();
     image.src = "data:image/png;base64," + result.data64;
     try { await image.decode(); }
-    catch { throw new Error("试穿图片无法显示，请重试。"); }
+    catch { throw new Error("预览图片无法显示，请重试。"); }
     if (request.catalogId !== catalogId) return;
     if (fittings.size >= 4) fittings.delete(fittings.keys().next().value);
     fittings.set(request.key, image.src);
@@ -279,7 +280,7 @@ async function renderFit() {
     updateSlots();
     if (wantedFit === request.key && canFit()) showFit(image.src);
   } catch (e) {
-    if (wantedFit === request.key && canFit()) fitStatus(e?.message || "试穿失败，请重试。", true);
+    if (wantedFit === request.key && canFit()) fitStatus(e?.message || "预览失败，请重试。", true);
   } finally {
     currentFit = "";
     renderFit();
@@ -467,7 +468,7 @@ async function loadLook(refresh = false) {
   if (lookBusy || running) return;
   const draft = lookReady && edited ? readLook() : null;
   cancelPendingFit();
-  busyLook(true, "正在读取装扮目录…");
+  busyLook(true, light ? "正在读取主题设置…" : "正在读取装扮目录…");
   try {
     const data = await withTimeout(bridge.apiGet("appearance", refresh ? { refresh: 1 } : {}), "读取超时，请重新读取。");
     catalogId++;
@@ -525,7 +526,7 @@ $("resetLook").onclick = () => {
 };
 $("saveLook").onclick = saveLook;
 $("retryFit").onclick = () => scheduleFit(0);
-for (const id of ["nickname", "badge"]) $(id).oninput = markEdited;
+for (const id of ["nickname", "badge"]) $(id).oninput = () => { markEdited(); if (light) scheduleFit(); };
 for (const id of colors) $(id).oninput = () => { markEdited(); scheduleFit(); };
 document.addEventListener("visibilitychange", () => document.hidden ? cancelPendingFit() : scheduleFit());
 $("settings").addEventListener("invalid", e => showLook($("look").contains(e.target)), true);
@@ -568,10 +569,26 @@ try {
   const defaults = await bridge.apiGet("defaults");
   for (const key of ["level","roll","balloon","seed"]) $(key).value = defaults[key];
   $("range").value = defaults.level;
-  const size = defaults.renderer === "内置舞台" ? "960 × 540" : "1280 × 720";
+  light = defaults.light;
+  sound = defaults.sound;
+  const classic = defaults.renderer === "内置舞台";
+  const size = light || classic ? "960 × 540" : "1280 × 720";
   $("meta").textContent = [defaults.renderer, size, defaults.fps + " FPS"].join("   /   ");
   ready = !defaults.renderer_error;
-  $("panels").hidden = defaults.renderer !== "OurTaikoPlay";
+  $("panels").hidden = classic;
+  if (light) {
+    $("fitting").classList.add("stagePreview");
+    $("showLook").textContent = "主题预览与配色";
+    $("lookImage").alt = "灯火练习场演奏主题预览";
+    $("lookPlaceholder").textContent = "演奏主题预览";
+    $("fitTitle").textContent = "练习谱预览 · 离线合成";
+    $("retryFit").textContent = "重新预览";
+    $("refreshLook").title = "重新读取演奏主题";
+    $("colorTitle").textContent = "演奏角色配色";
+    $("bodyColor").textContent = "外套";
+    $("faceColor").textContent = "头带";
+    $("edgeColor").textContent = "衬色";
+  }
   if (!$("panels").hidden) applyLook(defaults.appearance || initialLook);
   $("rendererError").textContent = defaults.renderer_error || "";
   $("rendererError").hidden = ready;

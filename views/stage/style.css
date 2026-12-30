@@ -150,3 +150,12 @@ video{background:#192144;width:55%;min-width:min(360px,100%);border-radius:14px;
   #slots button{padding-inline:5px;font-size:12px}
   .player b{font-size:17px}
 }
+
+.fitting.stagePreview{display:block;padding:0 0 10px;overflow:hidden;position:static;background:var(--soft)}
+.stagePreview .portrait{height:auto;aspect-ratio:16/9;background:var(--navy)}
+.stagePreview #lookImage{width:100%;height:auto;aspect-ratio:16/9}
+.stagePreview #lookPlaceholder{color:white}
+.stagePreview .player{padding:10px 12px 0}
+.stagePreview .player :is(b,span){display:none}
+.stagePreview .player .row{gap:8px;flex-wrap:wrap}
+.stagePreview #fitStatus:empty{display:none}
