@@ -64,7 +64,8 @@ function matchMusic(refresh = false) {
   if (!ready || !code || code === "示例" || mode === "import" || $("audio").files.length) {
     return showMusic("");
   }
-  showMusic("pending", "正在匹配原曲…", code.startsWith("L") ? "正在核对本地谱包" : "优先核对本地曲库与游戏缓存");
+  showMusic("pending", "正在匹配原曲…", code.startsWith("L") ? "正在核对本地谱包" :
+    code.startsWith("F") ? "正在核对自制谱配乐" : "优先核对本地曲库与游戏缓存");
   musicTimer = setTimeout(async () => {
     try {
       const lookup = local => withTimeout(bridge.apiGet("accompaniment", {
@@ -81,7 +82,7 @@ function matchMusic(refresh = false) {
           return showMusic("found", "已匹配原曲", "本机曲库 · " + file.name);
         }
         if (result.shared) {
-          showMusic("pending", "正在核对 OurTaikoPlay 授权库…");
+          showMusic("pending", "正在核对 Mac ESE 和授权曲库…");
           result = await lookup(false);
         }
       }
@@ -89,6 +90,8 @@ function matchMusic(refresh = false) {
       if (result.code !== code) throw new Error("曲目已更新");
       if (result.available) {
         showMusic("found", "已匹配原曲", [result.source, selected.subtitle || selected.title].join(" · "));
+      } else if (result.needs_audio || result.reference) {
+        showMusic("missing", "曲库中未匹配到原曲", "使用 Mac ESE 时，请确认共享程序在线后重新匹配。也可上传配乐或生成纯鼓声版。");
       } else {
         showMusic("missing", "未找到匹配的原曲", "可上传有权使用的配乐，或直接生成纯鼓声版。");
       }

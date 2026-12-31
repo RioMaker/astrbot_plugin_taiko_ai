@@ -1,4 +1,4 @@
-"""Guest song search, verified charts and on-demand access to connected music libraries."""
+"""OurTaikoPlay guest catalog, chart manifests and verified playback resources."""
 
 from __future__ import annotations
 
@@ -9,17 +9,19 @@ import os
 import re
 import time
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
 import aiohttp
+from yarl import URL
 
 from .chart import LABELS, MAX_TJA, Problem, blocks, chart_titles, number, text_line
 
 SITE = "https://net.ourtaiko.org/api/v2"
 CDN = "https://distrib.ourtaiko.org/"
 SOURCES = {"official": "O", "fanmade": "F"}
+RESOURCE_DIRS = {"official": "database", "fanmade": "fanmade"}
 LOCAL_CODE = re.compile(r"L[1-9][0-9]{0,11}")
 AUDIO = {
     ".ogg": "ogg",
@@ -63,6 +65,11 @@ def exact_file(root, path, song):
         ):
             return False
         with path.open("rb") as stream:
+            expect_ogg = song.ogg_path or song.source == "fanmade"
+            if expect_ogg and path.suffix.lower() == ".ogg":
+                if stream.read(4) != b"OggS":
+                    return False
+                stream.seek(0)
             return hashlib.file_digest(stream, "sha256").hexdigest() == song.sha
     except (OSError, RuntimeError):
         return False
@@ -117,6 +124,8 @@ class Song:
     names: tuple[str, ...]
     sha: str
     size: int
+    offset: float | None = None
+    ogg_path: str = ""
 
     @property
     def has_recording(self):
@@ -141,6 +150,40 @@ class Song:
         return f"{self.code}  {self.title}  " + " ".join(
             f"{LABELS[c]}{level}" for c, level in self.courses.items()
         )
+
+    def with_details(self, row):
+        if row.get("id") != self.uid:
+            raise Problem("云端曲目详情与所选曲目不符，请重新选曲。")
+        if row.get("hasFiles") is False:
+            raise Problem("所选曲目暂无可用谱面。")
+        title = text_line(row.get("title") or self.title)
+        names = self.names
+        if title != self.title or "titleTranslations" in row:
+            names = song_names(title, *(row.get("titleTranslations") or {}).values())
+        sha = row.get("audioHash") or self.sha
+        size = row.get("audioSize") or 0
+        offset = song_offset(row)
+        if sha == self.sha:
+            size = size or self.size
+            if "offset" not in row:
+                offset = self.offset
+        return replace(
+            self,
+            title=title,
+            names=names,
+            subtitle=text_line(row.get("subtitle", self.subtitle) or "").lstrip("-"),
+            sha=sha,
+            size=size,
+            offset=offset,
+            ogg_path="",
+        )
+
+
+def song_offset(row):
+    value = row.get("offset")
+    if type(value) in (int, float) and -120 <= value <= 120:
+        return value
+    return None
 
 
 def decode_catalog(data: bytes):
@@ -186,6 +229,7 @@ def decode_catalog(data: bytes):
                     names,
                     row.get("audioHash") or "",
                     int(row.get("audioSize") or 0),
+                    song_offset(row),
                 )
             )
             seen.add(code)
@@ -295,11 +339,29 @@ def verify(data, sha, size):
     return len(data) == size and hashlib.sha256(data).hexdigest() == sha
 
 
+def verified_chart(path, sha, size):
+    try:
+        if regular_file(path, MAX_TJA):
+            data = path.read_bytes()
+            if verify(data, sha, size):
+                return data
+    except OSError:
+        pass
+    return None
+
+
 def resource(song, data):
-    return chart_resource(song, json.loads(data))
+    chart, _ = manifest_resources(song, data)
+    return chart
 
 
-def chart_resource(song, obj):
+class RecordingChanged(Problem):
+    """The catalog and resource manifest refer to different recordings."""
+
+
+def manifest_resources(song, data):
+    """Resolve both descriptors from the same chart revision."""
+    obj = json.loads(data)
     item = obj["resources"]["tja"]
     sha, size, path = item["sha256"], item["size"], item["path"]
     if (
@@ -310,14 +372,54 @@ def chart_resource(song, obj):
         or not 0 < size <= MAX_TJA
     ):
         raise Problem("云端谱面清单异常，已停止读取。")
-    audio = obj["resources"].get("audio") or {}
-    if (
-        song.sha
-        and ("sha256" in audio or "size" in audio)
-        and (audio.get("sha256") != song.sha or audio.get("size") != song.size)
+    audio = obj["resources"].get("audio")
+    if not isinstance(audio, dict):
+        audio = {}
+    if ("sha256" in audio or "size" in audio) and (
+        (song.sha and audio.get("sha256") != song.sha)
+        or (song.size and audio.get("size") != song.size)
     ):
-        raise Problem("云端曲目与资源清单版本不一致，请更新曲库后重试。")
-    return sha, size, path
+        raise RecordingChanged("云端曲目与资源清单版本不一致，请更新曲库后重试。")
+    return (sha, size, path), audio
+
+
+def ogg_recording(song, audio):
+    """Bind a complete OGG to a validated chart manifest, never its preview."""
+    if not audio or audio.get("contentType", "audio/ogg") not in (
+        "audio/ogg",
+        "application/ogg",
+        "application/octet-stream",
+    ):
+        return song
+    recording = replace(song, sha=audio.get("sha256"), size=audio.get("size"))
+    if not recording.has_recording:
+        return song
+    path = f"{RESOURCE_DIRS[song.source]}/{recording.sha}.ogg"
+    if audio.get("path") != path:
+        return song
+    return replace(recording, ogg_path=path)
+
+
+def distribution_root(value):
+    """Accept HTTPS roots from the site, or loopback roots at a local test site."""
+    if (
+        not isinstance(value, str)
+        or not value.endswith("/")
+        or any(char in value for char in "?#\\")
+    ):
+        return None
+    try:
+        url = URL(value)
+        if not url.host or url.user is not None or url.password is not None:
+            return None
+        if url.scheme == "https":
+            return str(url)
+        loopback = ("localhost", "127.0.0.1", "::1")
+        if url.scheme == "http" and url.host in loopback and URL(SITE).host in loopback:
+            return str(url)
+    except ValueError:
+        return None
+    return None
 
 
 REMOTE_ERRORS = (
@@ -348,13 +450,20 @@ def trim_charts(base):
             info.unlink(missing_ok=True)
 
 
+def object_paths(base, song):
+    yield base / "objects" / song.sha[:2] / song.sha
+    yield base / RESOURCE_DIRS[song.source] / (song.sha + ".ogg")
+    yield base / (song.sha + ".ogg")
+
+
 def cached_object(base, song):
     if not base or not base.is_absolute():
         return None
-    obj = base / "objects" / song.sha[:2] / song.sha
     try:
-        if exact_file(base, obj, song) and audio_format(obj):
-            return obj
+        # Check known layouts immediately, even if the index predates this file.
+        for path in object_paths(base, song):
+            if exact_file(base, path, song) and audio_format(path):
+                return path
     except OSError:
         pass
     return None
@@ -377,9 +486,10 @@ class Library:
         self.root = root
         self.local = root / "songs"
         self.music = Path(audio_dir).expanduser() if audio_dir else root / "audio"
-        self.shared = (
-            Path(ourtaiko_audio_dir).expanduser() if ourtaiko_audio_dir else None
-        )
+        mount = Path(ourtaiko_audio_dir).expanduser() if ourtaiko_audio_dir else None
+        self.shared = mount if mount and mount.is_absolute() else None
+        self._roots = None
+        self._roots_lock = asyncio.Lock()
         self.songs = []
         self.expires = 0
         self.stale = False
@@ -490,7 +600,7 @@ class Library:
                 catalog = decode_catalog(path.read_bytes())
             except REMOTE_ERRORS:
                 return None
-        by_id = {s.uid: s for s in catalog if s.sha}
+        by_id = {s.uid: s for s in catalog}
         matches = {}
         for info in charts.glob("*.json"):
             song = by_id.get(info.stem)
@@ -499,9 +609,11 @@ class Library:
             try:
                 if not regular_file(info, 262144):
                     continue
-                sha, size, _ = resource(song, info.read_bytes())
+                (sha, size, _), audio = manifest_resources(song, info.read_bytes())
                 if sha == digest and size == len(data):
-                    matches[song.sha] = song
+                    recording = ogg_recording(song, audio)
+                    if recording.has_recording:
+                        matches[recording.sha] = recording
             except REMOTE_ERRORS:
                 continue
         return next(iter(matches.values())) if len(matches) == 1 else None
@@ -530,40 +642,113 @@ class Library:
             )
         return matches[0]
 
-    async def fetch_manifest(self, song):
-        return await read_http(
-            f"{SITE}/sources/{song.source}/charts/{song.uid}/resources", 262144
-        )
+    async def fetch_resources(self, song, *, prepare=False):
+        """Refresh the selected chart before playback, retrying one version race."""
+        url = f"{SITE}/sources/{song.source}/charts/{song.uid}"
+        for attempt in range(2):
+            if prepare or attempt:
+                current = json.loads(await read_http(url + "?by=id", 262144))
+                song = song.with_details(current)
+            manifest = await read_http(url + "/resources", 262144)
+            try:
+                chart, audio = manifest_resources(song, manifest)
+                return song, manifest, chart, audio
+            except RecordingChanged:
+                if attempt:
+                    raise
+
+    async def distribution(self):
+        """Resolve the player's mirror once and keep the canonical fallback."""
+        async with self._roots_lock:
+            if self._roots is None:
+                try:
+                    data = await asyncio.wait_for(
+                        read_http(SITE + "/distribution/source", 16384), timeout=10
+                    )
+                    info = json.loads(data)
+                    primary = distribution_root(info.get("baseUrl"))
+                    fallback = distribution_root(info.get("canonicalBaseUrl")) or CDN
+                    self._roots = (
+                        tuple(dict.fromkeys((primary, fallback))) if primary else (CDN,)
+                    )
+                except REMOTE_ERRORS:
+                    self._roots = (CDN,)
+            return self._roots
+
+    async def download_chart(self, name, sha, size):
+        roots = await self.distribution()
+        for root in roots:
+            try:
+                data = await read_http(root + name, size)
+                if not verify(data, sha, size):
+                    raise Problem("谱面校验失败，请稍后重试。")
+                return data
+            except REMOTE_ERRORS:
+                if root == roots[-1]:
+                    raise
+
+    def cached_resources(self, song, *, offline=False):
+        info = self.root / "charts" / (song.uid + ".json")
+        try:
+            if regular_file(info, 262144) and (
+                offline or 0 <= time.time() - info.stat().st_mtime < TTL
+            ):
+                return manifest_resources(song, info.read_bytes())
+        except REMOTE_ERRORS:
+            # The catalog can advance while a previous manifest is still fresh.
+            pass
+        return None
 
     async def chart(self, song):
+        data, _ = await self.playable(song, refresh=False)
+        return data
+
+    async def playable(self, song, *, refresh=True):
+        """Pair verified TJA bytes with the recording named by that same manifest."""
         if song.source == "local":
-            return await asyncio.to_thread(self.local_chart, song)
+            return await asyncio.to_thread(self.local_chart, song), song
         base = self.root / "charts"
         path = base / f"{song.uid}.tja"
         info = base / f"{song.uid}.json"
         try:
-            if (
-                info.is_file()
-                and path.is_file()
-                and time.time() - info.stat().st_mtime < TTL
-            ):
-                sha, size, _ = resource(song, info.read_bytes())
-                data = path.read_bytes()
-                if verify(data, sha, size):
-                    return data
-            manifest = await self.fetch_manifest(song)
-            sha, size, name = resource(song, manifest)
-            data = await read_http(CDN + name, size)
-            if not verify(data, sha, size):
-                raise Problem("谱面校验失败，请稍后重试。")
-            await asyncio.to_thread(save, path, data)
+            if not refresh or self.stale:
+                cached = await self.cached_playable(song, path, offline=self.stale)
+                if cached:
+                    return cached
+            try:
+                song, manifest, (sha, size, name), audio = await self.fetch_resources(
+                    song, prepare=refresh
+                )
+            except (aiohttp.ClientError, OSError, TimeoutError):
+                cached = await self.cached_playable(song, path, offline=True)
+                if cached:
+                    return cached
+                raise
+            data = await asyncio.to_thread(verified_chart, path, sha, size)
+            if data is None:
+                data = await self.download_chart(name, sha, size)
+                await asyncio.to_thread(save, path, data)
             save(info, manifest)
             await asyncio.to_thread(trim_charts, base)
-            return data
+            if refresh:
+                for index, entry in enumerate(self.songs):
+                    if entry.uid == song.uid and entry.source == song.source:
+                        self.songs[index] = song
+                        break
+            return data, ogg_recording(song, audio)
         except Problem:
             raise
         except REMOTE_ERRORS as exc:
             raise Problem("未能取得云端谱面，请稍后重试或导入 TJA。") from exc
+
+    async def cached_playable(self, song, path, *, offline):
+        cached = self.cached_resources(song, offline=offline)
+        if cached:
+            (sha, size, _), audio = cached
+            data = await asyncio.to_thread(verified_chart, path, sha, size)
+            if data is not None:
+                return data, ogg_recording(song, audio)
+        return None
 
     def local_chart(self, song):
         if LOCAL_CODE.fullmatch(song.code) and not self.local.is_symlink():
@@ -596,6 +781,13 @@ class Library:
             return None
         if obj := cached_object(self.music, song):
             return obj
+        default = self.root / "audio"
+        if (
+            self.music != default
+            and not default.is_symlink()
+            and (obj := cached_object(default, song))
+        ):
+            return obj
         if time.monotonic() >= self.index_until:
             index = {}
             for base in dict.fromkeys((self.music, self.root / "audio", self.local)):
@@ -621,34 +813,47 @@ class Library:
         for base, path in self.index.get(song.size, []):
             if exact_file(base, path, song):
                 return path
-        return cached_object(game_cache, song)
+        caches = game_cache if isinstance(game_cache, tuple) else (game_cache,)
+        for base in caches:
+            if obj := cached_object(base, song):
+                return obj
+        return None
 
-    async def shared_audio(self, song, *, refresh=False, offline=False):
-        """Resolve an authorized library object against OurTaikoPlay's resource manifest."""
-        if not self.shared or not self.shared.is_absolute() or not song.has_recording:
+    async def with_recording(self, song, *, refresh=False, offline=False):
+        """Complete partial catalog metadata and resolve the selected OGG."""
+        if song.source not in SOURCES:
+            return song
+        audio = await self._audio_resource(song, refresh=refresh, offline=offline)
+        return ogg_recording(song, audio)
+
+    async def _audio_resource(self, song, *, refresh=False, offline=False):
+        """Read only the full recording's metadata from a chart-bound manifest."""
+        if song.source not in SOURCES or not re.fullmatch("[0-9a-f]{32}", song.uid):
             return None
-        info = self.root / "charts" / (song.uid + ".json")
+        if not refresh and (cached := self.cached_resources(song, offline=offline)):
+            return cached[1]
+        if offline:
+            return None
         try:
-            if (
-                not refresh
-                and regular_file(info, 262144)
-                and (offline or 0 <= time.time() - info.stat().st_mtime < TTL)
-            ):
-                data = info.read_bytes()
-            elif offline:
-                return None
-            else:
-                data = await asyncio.wait_for(self.fetch_manifest(song), timeout=8)
-            obj = json.loads(data)
-            chart_resource(song, obj)
-            audio = obj["resources"]["audio"]
-            if (
-                audio["sha256"] != song.sha
-                or type(audio["size"]) is not int
-                or audio["size"] != song.size
-            ):
-                return None
-            return await asyncio.to_thread(mounted_recording, self.shared, song)
+            _, _, _, audio = await asyncio.wait_for(
+                self.fetch_resources(song), timeout=8
+            )
+            return audio
         except REMOTE_ERRORS:
             # A secondary music source must not prevent a drum-only render.
             return None
+
+    async def shared_audio(self, song, *, refresh=False, offline=False):
+        """Read a verified recording from the administrator's local mount."""
+        if not self.shared or not self.shared.is_absolute() or not song.has_recording:
+            return None
+        if not song.ogg_path:
+            audio = await self._audio_resource(song, refresh=refresh, offline=offline)
+            if (
+                not audio
+                or audio.get("sha256") != song.sha
+                or type(audio.get("size")) is not int
+                or audio["size"] != song.size
+            ):
+                return None
+        return await asyncio.to_thread(mounted_recording, self.shared, song)

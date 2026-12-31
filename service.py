@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 
 from .appearance import cache_root, current, normalize, plain
-from .chart import Problem, parse
+from .chart import LABELS, Problem, parse
 from .cloud_looks import DressingRoom
 from .encoder import ffmpeg
 from .ese_link import EseLink
@@ -31,6 +31,7 @@ RETENTION = 1800
 VIDEO_CACHE = 96 << 20
 UPLOAD_CACHE = 128 << 20
 ESE_SOURCE = "Mac ESE 曲库"
+OURTAIKO_SOURCE = "OurTaikoPlay 授权库"
 PRACTICE = ("示例", "练习", "demo")
 LOG = logging.getLogger(__name__)
 
@@ -144,18 +145,25 @@ class Studio:
     async def soundtrack(
         self, song, player, *, refresh=False, local_only=False, offline=False
     ):
-        # Explicit music mounts are independent of the optional costume path.
-        game_cache = None
-        if self.config.get("game_audio", True):
-            game_cache = cache_root({}, player)
-            if not game_cache and sys.platform == "darwin":
-                game_cache = Path.home() / "Applications/OurTaikoPlay.app/cache/fanmade"
-        audio = await self.library.soundtrack(song, game_cache, refresh=refresh)
+        game_caches = []
+        if song.source != "local" and self.config.get("game_audio", True):
+            if cache := cache_root({}, player):
+                game_caches.append(cache)
+            if sys.platform == "darwin":
+                game_caches.extend(
+                    (
+                        Path.home() / "Applications/OurTaikoPlay.app/cache/fanmade",
+                        Path("/Applications/OurTaikoPlay.app/cache/fanmade"),
+                    )
+                )
+        audio = await self.library.soundtrack(
+            song, tuple(dict.fromkeys(game_caches)), refresh=refresh
+        )
         source = ""
         if audio:
             if song.source == "local":
                 source = "本地谱包"
-            elif game_cache and audio.is_relative_to(game_cache):
+            elif any(audio.is_relative_to(cache) for cache in game_caches):
                 source = "OurTaikoPlay 缓存"
             else:
                 source = "已连接曲库"
@@ -164,8 +172,22 @@ class Studio:
                 song, refresh=refresh, offline=offline
             )
             if audio:
-                source = "OurTaikoPlay 授权库"
+                source = OURTAIKO_SOURCE
         return audio, source
+
+    async def job_soundtrack(self, job, song, player, folder, imported):
+        if job.stop.is_set():
+            return None, ""
+        job.phase = "正在核对谱面对应的原曲"
+        audio, source = await self.soundtrack(song, player, offline=True)
+        if audio or imported or not song.has_recording:
+            return audio, source
+        if not job.stop.is_set() and self.ese.enabled:
+            job.phase = f"正在从 {ESE_SOURCE} 读取原曲"
+            audio = await self.ese.fetch(song, folder, job.stop)
+            if audio:
+                return audio, ESE_SOURCE
+        return None, ""
 
     @property
     def renderer(self):
@@ -299,38 +321,31 @@ class Studio:
                         "本地曲目 " if song.source == "local" else "OurTaiko "
                     ) + song.code
                     job.phase = f"正在获取 {song.title}"
-                    data = await self.library.chart(song)
-                if song and audio and require_music:
-                    if not song.has_recording or not await asyncio.to_thread(
+                    data, song = await self.library.playable(song)
+                chart = await asyncio.to_thread(parse, data, course, route, side)
+                if song and not imported and song.source != "local":
+                    chart.title = song.title
+                if song and audio:
+                    matched = song.has_recording and await asyncio.to_thread(
                         exact_file, self.folder, audio, song
-                    ):
-                        raise Problem("本机曲库文件与所选曲目不符，请重新匹配。")
-                    matched = True
-                    audio_source = "本机曲库"
-                elif song and not audio:
-                    job.phase = "正在核对谱面对应的原曲"
-                    audio, audio_source = await self.soundtrack(
-                        song, player, offline=imported
                     )
-                    if (
-                        not audio
-                        and not imported
-                        and song.has_recording
-                        and self.ese.enabled
-                        and not job.stop.is_set()
-                    ):
-                        job.phase = f"正在从 {ESE_SOURCE} 读取原曲"
-                        audio = await self.ese.fetch(song, folder, job.stop)
-                        if audio:
-                            audio_source = ESE_SOURCE
+                    if require_music and not matched:
+                        raise Problem("本机曲库文件与所选曲目不符，请重新匹配。")
+                    audio_source = "本机曲库" if require_music else "上传配乐"
+                elif song:
+                    audio, audio_source = await self.job_soundtrack(
+                        job, song, player, folder, imported
+                    )
                     matched = bool(audio)
+                if matched and not imported and song.offset is not None:
+                    # OurTaikoPlay substitutes the catalog offset for the TJA header.
+                    chart.offset = song.offset
                 if matched and not credit:
                     credit = " · ".join(filter(None, (song.subtitle, song.title)))
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
                 if require_music and not audio:
                     raise Problem("原曲已不可用，请检查已连接曲库或上传配乐。")
-                chart = await asyncio.to_thread(parse, data, course, route, side)
                 take = await asyncio.to_thread(
                     perform, chart, profile, arcade=bool(theme)
                 )
@@ -375,6 +390,8 @@ class Studio:
                 if job.stop.is_set():
                     raise Problem("演奏已取消。")
                 job.report = f"{take.describe()}\n{source} · {engine} · {mode} · 种子 {profile.seed}"
+                if not imported and song and song.source != "local" and not audio:
+                    job.report += f"\n如需配乐，可引用 OGG 文件并发送 /aiplay {song.code} {LABELS[chart.course]}"
                 if chart.simplified:
                     job.report += "\n特殊音符或非水平滚动已简化。"
                 job.phase = "演奏完成"

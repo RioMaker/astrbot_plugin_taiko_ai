@@ -51,6 +51,7 @@ async def studio(tmp_path, monkeypatch):
     monkeypatch.setattr(service, "render", record)
     monkeypatch.setattr(service, "ffmpeg", lambda *args: "unused")
     instance = service.Studio(tmp_path, {"game_audio": False})
+    instance.library.stale = True
     instance.rendered = []
     try:
         yield instance

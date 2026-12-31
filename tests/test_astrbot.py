@@ -58,6 +58,7 @@ async def test_plugin_and_quoted_tja(
     assert config["use_rp_awards"] is True
     assert config["renderer"] == "OurTaikoPlay 轻量"
     assert config["background"] == "默认" and not config["ourtaiko_audio_dir"]
+    assert config["game_audio"] is True
     if player:
         config["renderer"] = "OurTaikoPlay 录制"
         config["ourtaiko_player"] = player
@@ -75,6 +76,7 @@ async def test_plugin_and_quoted_tja(
     await plugin.initialize()
     try:
         defaults = json.loads((await plugin.defaults()).body)
+        assert "ourtaiko_connected" not in defaults
         assert defaults["background"] == "默认"
         assert defaults["follow_level"] is True
         assert defaults["roll"] == defaults["balloon"] == 23.3

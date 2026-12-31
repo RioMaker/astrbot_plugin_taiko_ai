@@ -61,6 +61,8 @@ async def test_guest_chart_only_and_local_matching(monkeypatch, tmp_path):
             return CATALOG
         if url.endswith("resources"):
             return manifest()
+        if url.endswith("/distribution/source"):
+            return json.dumps({"baseUrl": library.CDN}).encode()
         assert url == f"https://distrib.ourtaiko.org/database/{SHA}.tja"
         return TJA
 
@@ -72,10 +74,11 @@ async def test_guest_chart_only_and_local_matching(monkeypatch, tmp_path):
         await lib.choose("Test Track")
     song = await lib.choose("o42")
     assert await lib.chart(song) == TJA
-    assert await lib.chart(song) == TJA and len(calls) == 3
+    assert await lib.chart(song) == TJA and len(calls) == 4
     cache = tmp_path / "charts" / (song.uid + ".tja")
     cache.write_bytes(b"x" * len(TJA))
-    assert await lib.chart(song) == TJA and len(calls) == 5
+    assert await lib.chart(song) == TJA and len(calls) == 6
+    assert calls.count(library.SITE + "/distribution/source") == 1
     (tmp_path / "audio").mkdir()
     mp3 = tmp_path / "audio" / "audio.mp3"
     mp3.write_bytes(AUDIO)
@@ -295,8 +298,12 @@ async def test_match_disappears_before_recording(tmp_path, monkeypatch):
     async def fetch(url, limit):
         if url.endswith("catalog"):
             return CATALOG
+        if url.endswith("?by=id"):
+            return json.dumps(ROW).encode()
         if url.endswith("resources"):
             return manifest()
+        if url.endswith("/distribution/source"):
+            raise TimeoutError
         assert url.endswith(".tja")
         return TJA
 

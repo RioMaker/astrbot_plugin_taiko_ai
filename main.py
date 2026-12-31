@@ -375,10 +375,15 @@ class TaikoAI(Star):
                 headers={"Cache-Control": "no-store"},
             )
         song = await studio.library.choose(code)
-        player = player_path(studio.config, studio.root)
+        refresh = request.query.get("refresh") == "1"
+        if not song.has_recording:
+            song = await studio.library.with_recording(song, refresh=refresh)
         local = request.query.get("local_library") == "1" and song.has_recording
         audio, source = await studio.soundtrack(
-            song, player, refresh=request.query.get("refresh") == "1", local_only=local
+            song,
+            player_path(studio.config, studio.root),
+            refresh=refresh,
+            local_only=local,
         )
         result = {"code": song.code, "available": bool(audio), "source": source}
         if local and not audio:
@@ -391,6 +396,8 @@ class TaikoAI(Star):
             and await studio.ese.available(song)
         ):
             result.update(available=True, source=ESE_SOURCE)
+        if not local and song.has_recording and not result["available"]:
+            result["needs_audio"] = True
         return json_response(
             result,
             headers={"Cache-Control": "no-store"},

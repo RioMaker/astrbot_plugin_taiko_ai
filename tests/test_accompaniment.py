@@ -98,6 +98,8 @@ async def test_manifest_mount_reuses_chart_metadata_and_stays_offline(
 
     async def fetch(url, limit):
         calls.append(url)
+        if url.endswith("/distribution/source"):
+            return b"{}"
         if url.endswith("/resources"):
             return recording_manifest(song)
         assert url.endswith(".tja")
@@ -111,15 +113,15 @@ async def test_manifest_mount_reuses_chart_metadata_and_stays_offline(
     info = tmp_path / "charts" / (song.uid + ".json")
     os.utime(info, (1, 1))
     assert await lib.shared_audio(song, offline=True) == obj
-    assert len(calls) == 2
-    assert await lib.shared_audio(song) == obj and len(calls) == 3
+    assert len(calls) == 3
+    assert await lib.shared_audio(song) == obj and len(calls) == 4
     obj.unlink()
     secret = tmp_path / "outside.ogg"
     secret.write_bytes(blob)
     obj.symlink_to(secret)
     assert await lib.shared_audio(song, offline=True) is None
     assert await Library(tmp_path).shared_audio(song) is None
-    assert len(calls) == 3
+    assert len(calls) == 4
 
 
 @pytest.mark.asyncio
@@ -133,6 +135,8 @@ async def test_manifest_must_match_catalog_and_never_supplies_a_file_path(
     (store / (song.sha + ".mp3")).write_bytes(AUDIO)
 
     async def fetch(url, limit):
+        if url == f"{library.SITE}/sources/official/charts/{song.uid}?by=id":
+            return json.dumps(ROW).encode()
         assert url.endswith("/resources")
         if response is None:
             raise TimeoutError
@@ -163,6 +167,7 @@ async def test_browser_music_rechecked_before_render_and_manual_override(
     tmp_path, monkeypatch
 ):
     studio = Studio(tmp_path, {"game_audio": False})
+    studio.library.stale = True
     (tmp_path / "catalog.json").write_bytes(CATALOG)
     charts = tmp_path / "charts"
     charts.mkdir()
