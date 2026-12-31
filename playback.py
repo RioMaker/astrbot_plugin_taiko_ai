@@ -32,6 +32,7 @@ from .festival import (
 from .hit_effects import draw_hit, landing
 from .hud import digits, lettering, meter, plate, put, rank_frame, sprite
 from .long_notes import counter, draw_long_note, draw_pop
+from .performance import ASSETS, Profile, perform
 from .result import ResultBoard
 from .single import (
     ARC_SECONDS,
@@ -973,10 +974,9 @@ class Playback(Timeline):
         )
 
 
-def preview(look, theme, level=8, *, show_timing_ms=False):
+def preview(look, theme, level=Profile.level, *, show_timing_ms=False):
     """Render a demo instant, even on hosts with no encoder or display."""
     from .chart import parse
-    from .performance import ASSETS, Profile, perform
 
     demo = perform(
         parse((ASSETS / "demo.tja").read_bytes()),

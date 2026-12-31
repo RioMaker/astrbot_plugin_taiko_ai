@@ -49,7 +49,12 @@ def main(argv=None):
     parser.add_argument(
         "--branch", choices=("N", "E", "M"), help="分支，默认按段位选择"
     )
-    parser.add_argument("--level", type=float, default=8, help="AI 段位，默认 8")
+    parser.add_argument(
+        "--level",
+        type=float,
+        default=Profile.level,
+        help="AI 段位，默认 %(default)s（八段）",
+    )
     parser.add_argument("--seed", type=int, default=411, help="随机种子，默认 411")
     parser.add_argument("--roll", type=float, help="黄条每秒击打数")
     parser.add_argument("--balloon", type=float, help="气球每秒击打数")

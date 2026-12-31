@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import math
 from bisect import bisect_left
+from ctypes import c_int32
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -12,14 +13,15 @@ from pathlib import Path
 import numpy as np
 
 from .chart import Chart, Note, Problem, number
-from .ranks import MASTER, TICKS_PER_LEVEL, at_level, rank_name
+from .ranks import MASTER, TICKS_PER_LEVEL, rank_level, rank_name, recommended_hz
+from .skill import SkillCurve, challenges
 
 ASSETS = Path(__file__).with_name("assets")
 
 
 @dataclass(frozen=True)
 class Profile:
-    level: float = 8
+    level: float = rank_level("八段")
     roll: float = 25
     balloon: float = 30
     seed: int = 411
@@ -31,8 +33,10 @@ class Profile:
             args.get("level", defaults.get("level", cls.level)), "段位", 0, MASTER
         )
         if not (level * TICKS_PER_LEVEL).is_integer():
-            raise Problem("AI 段位请按 0.05 为一档设置，例如 0.95、8 或 14.5。")
-        recommended = at_level(level).hz if defaults.get("follow_level", True) else None
+            raise Problem("AI 段位请按 0.05 为一档设置，例如 9.75、11.4 或 14.5。")
+        recommended = (
+            recommended_hz(level) if defaults.get("follow_level", True) else None
+        )
 
         def rate(k, label):
             # Explicit per-song overrides always win, independently for each rate.
@@ -58,7 +62,9 @@ class Profile:
 
     @property
     def route(self):
-        return "N" if self.level < 6 else "E" if self.level < 11 else "M"
+        if self.level < rank_level("六段"):
+            return "N"
+        return "E" if self.level < rank_level("玄人") else "M"
 
 
 class Sequence:
@@ -68,21 +74,23 @@ class Sequence:
 
     def __init__(self, seed):
         a = [0] * 56
-        a[55] = prev = (161803398 - abs(seed)) % self.MOD
+        a[55] = prev = 161803398 - abs(seed)
         value = 1
         for i in range(1, 55):
             a[21 * i % 55] = value
             value, prev = (prev - value) % self.MOD, value
         for _ in range(4):
             for i in range(1, 56):
-                a[i] = (a[i] - a[1 + (i + 30) % 55]) % self.MOD
+                # Large seeds can overflow the signed subtraction in System.Random.
+                delta = c_int32(a[i] - a[1 + (i + 30) % 55]).value
+                a[i] = delta + self.MOD if delta < 0 else delta
         self.a = a
         self.i = 0
 
     def draw(self):
         i = self.i = self.i % 55 + 1
         self.a[i] = (self.a[i] - self.a[1 + (i + 20) % 55]) % self.MOD
-        return self.a[i] / self.MOD
+        return self.a[i] * (1 / self.MOD)
 
 
 @lru_cache(maxsize=1)
@@ -104,7 +112,7 @@ def _model():
     return np.array(m["mean"]), np.array(m["scale"]), layers
 
 
-def difficulty(notes):
+def _pattern_scores(notes):
     """Seven causal inputs per normal note, including intentionally missed ones."""
     previous = -math.inf
     last_blue = False
@@ -136,12 +144,17 @@ def difficulty(notes):
         )
         previous, last_gap, last_blue = n.time, gap, blue
     if not features:
-        return []
+        return [], []
     mean, scale, layers = _model()
     x = (np.array(features) - mean) / scale
     for w, b in layers:
         x = np.maximum(0, x @ w.T + b)
-    return np.clip(x[:, 0], 0.5, 15).tolist()
+    return features, np.clip(x[:, 0], 0.5, 15).tolist()
+
+
+def difficulty(notes):
+    """Local network output before chart and performance adjustments."""
+    return _pattern_scores(notes)[1]
 
 
 def timing(profile, notes):
@@ -152,16 +165,20 @@ def timing(profile, notes):
             yield n, None if level == 0 else n.time
         return
     rng = Sequence(profile.seed)
+    form = 1.5 * (rng.draw() + rng.draw() - 1)
+    curve = SkillCurve(level, form)
     sent = -math.inf
-    curve = at_level(level)
-    for n, d in zip(taps, difficulty(taps)):
-        good, hit = curve.chances(d)
+    features, scores = _pattern_scores(taps)
+    for n, challenge in zip(taps, challenges(features, scores), strict=True):
+        good, hit = curve.chances(*challenge)
         chance, direction, size = rng.draw(), rng.draw(), rng.draw()
         if chance >= hit or sent + 0.019 > n.time + 0.061:
             yield n, None
             continue
         error = (
-            0.011 * size * curve.timing_scale if chance < good else 0.046 + 0.012 * size
+            0.011 * size * (1 - curve.strength)
+            if chance < good
+            else 0.046 + 0.012 * size
         )
         early = n.time - error
         when = early if direction < 0.5 and early >= sent + 0.019 else n.time + error

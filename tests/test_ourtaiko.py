@@ -284,8 +284,8 @@ def test_game_assembly_replay(tmp_path):
     )
     for level, expected in [
         (0, (0, 0, 54)),
-        (0.95, (35, 17, 2)),
-        (9.5, (52, 2, 0)),
+        (5.95, (30, 23, 1)),
+        (12.3, (52, 2, 0)),
         (14.5, (54, 0, 0)),
         (15.5, (54, 0, 0)),
     ]:
@@ -308,16 +308,16 @@ def test_game_assembly_replay(tmp_path):
                 s = take.final
                 if data != TJA:
                     assert (s.good, s.ok, s.miss) == expected
-                    if level == 0.95:
-                        assert s.best == 41
-                    if level == 9.5:
+                    if level == 5.95:
+                        assert s.best == 40
+                    if level == 12.3:
                         assert (
                             s.points == 984360
                             and s.balloon_hits == 26
                             and s.rolls == 55
                         )
                     if level == 14.5:
-                        assert (s.points, s.rolls, s.balloon_hits) == (1008480, 99, 39)
+                        assert (s.points, s.rolls, s.balloon_hits) == (1005880, 79, 33)
                 elif level == 15.5:
                     assert s.good == 5
 
@@ -355,7 +355,7 @@ def test_local_native_capture(tmp_path):
         tmp_path,
     )
     take = perform(
-        parse((ASSETS / "demo.tja").read_bytes()), Profile.read({"level": 9.5})
+        parse((ASSETS / "demo.tja").read_bytes()), Profile.read({"level": 12.3})
     )
     out = tmp_path / "capture.mp4"
     length = media.render(take, out, fps=30, player=player)

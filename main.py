@@ -20,7 +20,7 @@ from .library import save
 from .media import format_elapsed
 from .ourtaiko import LIGHT, player_path
 from .performance import Profile
-from .ranks import panel_scale
+from .ranks import panel_scale, upgrade_level
 from .service import ESE_SOURCE, PRACTICE, UPLOAD_CACHE, Studio
 from .songbook import AXES, SongBook, is_number
 from .songcard import render_card, render_help
@@ -98,6 +98,13 @@ def chunk(path, offset):
 class TaikoAI(Star):
     def __init__(self, context: Context, config: AstrBotConfig):
         super().__init__(context)
+        # Persist the marker together with the value: some new levels also
+        # name a different old preset (e.g. 5.0 is now 二级金合格).
+        if config.get("rank_scale_migrated") is False:
+            config["level"] = upgrade_level(config["level"])
+            config["rank_scale_migrated"] = True
+            if isinstance(config, AstrBotConfig):
+                config.save_config()
         self.studio = Studio(StarTools.get_data_dir(NAME), config)
         self.songbook = SongBook(self.studio.library)
         self.upload_lock = asyncio.Lock()

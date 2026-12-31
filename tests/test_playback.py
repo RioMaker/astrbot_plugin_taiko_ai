@@ -69,7 +69,7 @@ async def test_upgraded_studio_has_no_game_dependency(tmp_path, monkeypatch):
             "panel",
             {
                 "song": "示例",
-                "level": 9.5,
+                "level": 12.3,
                 "appearance": look,
                 "renderer": CAPTURE,
                 "theme_dir": "/bad",
@@ -77,7 +77,7 @@ async def test_upgraded_studio_has_no_game_dependency(tmp_path, monkeypatch):
         )
         await job.task
         assert not job.error and LIGHT in job.report and "984,360" in job.report
-        assert "AI 9.5（九段金合格）" in job.report
+        assert "AI 12.3（九段金合格）" in job.report
         assert "合成鼓声" in job.report and job.progress == 100
         assert list(studio.folder.iterdir()) == [job.path]
         decoded = await asyncio.to_thread(
@@ -109,9 +109,9 @@ async def test_upgraded_studio_has_no_game_dependency(tmp_path, monkeypatch):
     ("level", "points", "best"),
     [
         (0, 0, 0),
-        (0.95, 806870, 41),
-        (9.5, 984360, 54),
-        (14.5, 1008480, 54),
+        (5.95, 770030, 40),
+        (12.3, 984360, 54),
+        (14.5, 1005880, 54),
         (15.5, 1011380, 54),
     ],
 )
@@ -362,7 +362,7 @@ def test_roll_passes_target_while_balloon_waits_until_pop_or_timeout():
         assert x < 0 and EDGE < right < X and hit.note is note
         assert not at(note.end + 0.5, note)
     [(x, right, hit)] = at(8.12, balloon)
-    assert x == right == X and hit.count == 5
+    assert x == right == X and hit.count == 4
     assert not at(8.3, balloon)
     row = list(play.lane_notes(expired.end - 0.01, X, EDGE, travel))
     assert row[0][0] is expired and any(n.tap for n, *_ in row[1:])
@@ -389,7 +389,7 @@ def test_long_note_counters_count_in_opposite_directions_and_retire(monkeypatch)
         play.feedback(Image.new("RGB", play.base.size), t)
     # The fan clears on the next ordinary strike. Zero lingers briefly on
     # a pop, while a timeout simply removes the last remaining count.
-    assert numbers == [2, 27, 4, 1, 0, 52]
+    assert numbers == [2, 21, 5, 2, 0, 57]
 
 
 @pytest.mark.asyncio

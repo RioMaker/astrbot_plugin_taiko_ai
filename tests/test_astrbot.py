@@ -11,7 +11,7 @@ import pytest
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "strength,description",
-    [("14.5", "AI 14.5（超人金合格～达人合格）"), ("金虹达人", "AI 15.5（金虹达人）")],
+    [("14.5", "AI 14.5（超人合格～超人金合格）"), ("金虹达人", "AI 15.5（金虹达人）")],
 )
 @pytest.mark.parametrize(
     "player",
@@ -48,7 +48,7 @@ async def test_plugin_and_quoted_tja(
     assert [(p["name"], p["title"]) for p in pages] == [("stage", "太鼓 AI 演奏")]
     schema = PluginManager._load_plugin_config_schema(str(root / "_conf_schema.json"))
     config = AstrBotConfig(str(tmp_path / "config.json"), schema=schema)
-    assert config["level"] == 8 and config["balloon"] == 30
+    assert config["level"] == 11.4 and config["balloon"] == 30
 
     assert config["admin_only"] is True
     assert (
@@ -81,7 +81,7 @@ async def test_plugin_and_quoted_tja(
         assert defaults["follow_level"] is True
         assert defaults["roll"] == defaults["balloon"] == 23.3
         assert len(defaults["scale"]) == 311
-        assert defaults["scale"][290]["hz"] == 44.7
+        assert defaults["scale"][290]["hz"] == 35.6
         file = tmp_path / "test.tja"
         file.write_bytes(b"BPM:200\n#START\n1020,\n#END")
         msg = AstrBotMessage()
@@ -117,7 +117,7 @@ async def test_plugin_and_quoted_tja(
         assert "全良" in replies[-1] and "纯鼓声" in replies[-1], replies
         assert replies[-1].count("生成用时") == 1
         assert description in replies[-1]
-        assert config["level"] == 8
+        assert config["level"] == 11.4
         assert ("OurTaikoPlay 原版音效" if player else "OurTaikoPlay 轻量") in replies[
             -1
         ]
@@ -126,6 +126,35 @@ async def test_plugin_and_quoted_tja(
         assert Path(video.path).stat().st_size > 0 and file.exists()
     finally:
         await plugin.terminate()
+
+
+@pytest.mark.asyncio
+async def test_saved_rank_migrates_once_across_reloads(tmp_path, monkeypatch):
+    monkeypatch.setenv("ASTRBOT_ROOT", str(tmp_path))
+    pytest.importorskip("astrbot")
+    from astrbot.api import AstrBotConfig
+
+    from .. import main
+
+    monkeypatch.setattr(main.StarTools, "get_data_dir", lambda _: tmp_path)
+    schema = json.loads((Path(main.__file__).parent / "_conf_schema.json").read_text())
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps({"level": 5.0, "roll": 22, "seed": 1000}))
+    for expected in (9.75, 9.75, 5.0):
+        config = AstrBotConfig(str(path), schema=schema)
+        if expected == 5.0:
+            # Choosing 5.0 after upgrading now means 二级金合格.
+            config["level"] = 5.0
+            config.save_config()
+        host = SimpleNamespace(register_web_api=lambda *args: None)
+        plugin = main.TaikoAI(host, config)
+        try:
+            assert config["level"] == expected
+            assert config["roll"] == 22 and config["seed"] == 1000
+            assert json.loads(path.read_bytes())["level"] == expected
+            assert main.Profile.read({"level": 5}, config).level == 5
+        finally:
+            await plugin.terminate()
 
 
 @pytest.mark.asyncio

@@ -419,7 +419,7 @@ class Studio:
         except OSError:
             LOG.warning("装扮缓存清理失败", exc_info=True)
 
-    async def preview_look(self, player, look, level=8, *, background=None):
+    async def preview_look(self, player, look, level=Profile.level, *, background=None):
         if self.active:
             raise Problem("正在生成视频，请稍后再预览。")
         if not player:

@@ -66,9 +66,9 @@ def test_score_rows_and_sweep_are_seekable(tmp_path, monkeypatch, folder):
     "level,rank,crown",
     [
         (0, 0, None),
-        (0.3, 2, None),
-        (0.95, 4, "crown_clear"),
-        (9.5, 6, "crown_fc"),
+        (4.4, 2, None),
+        (8.55, 4, "crown_clear"),
+        (12.3, 6, "crown_fc"),
         (14.5, 7, "crown_dfc"),
     ],
 )

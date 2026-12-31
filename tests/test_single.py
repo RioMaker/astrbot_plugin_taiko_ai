@@ -70,7 +70,7 @@ def test_chart_rank_budget_matches_score_rank_util():
 
 def test_roll_arcs_and_expression_tiers_follow_strikes():
     play = Playback(demo(14.5), Theme())
-    assert len(play.arcs) == 54 + 99 + 1
+    assert len(play.arcs) == 54 + 79 + 1
     for hit in play.take.hits:
         if hit.note.balloon:
             assert arc_kind(hit) == (3 if hit.verdict == "击破" else None)
@@ -103,7 +103,7 @@ def test_result_clocks_reveal_distinct_rows_then_crown_then_message():
     assert seq.crown_at - seq.rank_at == pytest.approx(2)
     assert seq.message_at - seq.crown_at == pytest.approx(1.25)
     assert play.result_seconds == 15
-    assert play.board.values == (54, 0, 0, 138, 54)
+    assert play.board.values == (54, 0, 0, 112, 54)
 
     def area(t, box):
         return play.outro(t).crop(box).tobytes()

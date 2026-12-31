@@ -71,17 +71,17 @@ def test_explicit_play_default_wont_fall_through_to_edit():
     "text,level,song,course",
     [
         ("14.5 千本樱", "14.5", "千本樱", "Oni"),
-        ("超人 千本樱", "13", "千本樱", "Oni"),
-        ("金超人　千本樱 里", "13.5", "千本樱", "里"),
+        ("超人 千本樱", "14.3", "千本樱", "Oni"),
+        ("金超人　千本樱 里", "14.75", "千本樱", "里"),
         ("金虹达人 1748", "15.5", "1748", "Oni"),
         ("金虹達人 O1748 鬼", "15.5", "O1748", "鬼"),
-        ("金五级 Test Song 2", "0.15", "Test Song 2", "Oni"),
-        ("初段 14 里", "1", "14", "里"),
+        ("金五级 Test Song 2", "1.75", "Test Song 2", "Oni"),
+        ("初段 14 里", "6.7", "14", "里"),
         ("全不可 示例", "0", "示例", "Oni"),
         ("超人 里", None, "超人", "里"),
         ("超人气 星球", None, "超人气 星球", "Oni"),
         ("我的 超人", None, "我的 超人", "Oni"),
-        ("超人 主题曲 段位=金超人", "13.5", "超人 主题曲", "Oni"),
+        ("超人 主题曲 段位=金超人", "14.75", "超人 主题曲", "Oni"),
         ("曲名 实力＝金虹达人", "15.5", "曲名", "Oni"),
         ("0.95 Test Song 2 松", "0.95", "Test Song 2", "松"),
         ("13 42 里", "13", "42", "里"),
@@ -119,14 +119,14 @@ def test_rank_aliases_match_all_normal_and_gold_profiles():
 def test_rank_with_attachment_and_manual_options():
     args = command("/aiplay 金超人 里 P2 气球=0 种子=42", has_chart=True)
     assert args["song"] == "" and args["course"] == "里" and args["side"] == "P2"
-    assert Profile.read(args) == Profile(13.5, 40, 0, 42)
+    assert Profile.read(args) == Profile(14.75, 40, 0, 42)
     assert command("/aiplay 金超人")["song"] == "金超人"
 
 
 def test_strength_and_other_play_options():
     args = command("/太鼓演奏 14.5 O1748 里 P2 气球=0 种子=42")
     assert args["song"] == "O1748" and args["side"] == "P2"
-    assert Profile.read(args) == Profile(14.5, 44.7, 0, 42)
+    assert Profile.read(args) == Profile(14.5, 35.6, 0, 42)
     assert Profile.read(command("/aiplay ０．１５　示例")).level == 0.15
     for value in ("15.55", "-1", "14.51"):
         with pytest.raises(Problem, match="段位"):
@@ -298,7 +298,7 @@ async def test_new_commands_through_astrbot_filters(chat):
         )
         await invoke(f"{cmd} 金超人 千本樱", True)
         plugin.studio.start.assert_called_with(
-            "chat", {"song": "千本樱", "course": "Oni", "level": "13.5"}, []
+            "chat", {"song": "千本樱", "course": "Oni", "level": "14.75"}, []
         )
     plugin.songbook = SongBook()
     for cmd in ("/ai random 竹8", "/airandom 竹0"):
